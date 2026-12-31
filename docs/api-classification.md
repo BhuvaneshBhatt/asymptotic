@@ -1,6 +1,6 @@
 # API classification
 
-The root namespace contains **66** primary entry points. Specialized theorem, geometry, and algorithm-building names live in their defining submodules. The root is task-oriented.
+The root namespace contains **71** primary entry points. Specialized theorem, geometry, and algorithm-building names live in their defining submodules. The root is task-oriented.
 
 ## Primary root API
 
@@ -10,6 +10,7 @@ The root namespace contains **66** primary entry points. Specialized theorem, ge
 | `Circle` | `asymptotic` |
 | `DSolveResult` | `asymptotic` |
 | `DirectionalInfinity` | `asymptotic` |
+| `EvaluationBudget` | `asymptotic` |
 | `Evidence` | `asymptotic` |
 | `EvidenceStatus` | `asymptotic` |
 | `ExactClusterResult` | `asymptotic` |
@@ -29,11 +30,13 @@ The root namespace contains **66** primary entry points. Specialized theorem, ge
 | `Truncation` | `asymptotic` |
 | `__version__` | `asymptotic` |
 | `analytic_limit` | `asymptotic` |
+| `analyze` | `asymptotic` |
 | `argmax` | `asymptotic` |
 | `argmin` | `asymptotic` |
 | `as_element` | `asymptotic` |
 | `big_o` | `asymptotic` |
 | `cluster_set` | `asymptotic` |
+| `coefficient_asymptotic` | `asymptotic` |
 | `complex_limit` | `asymptotic` |
 | `complex_ray_limit` | `asymptotic` |
 | `compose` | `asymptotic` |
@@ -44,6 +47,7 @@ The root namespace contains **66** primary entry points. Specialized theorem, ge
 | `equivalent` | `asymptotic` |
 | `expectation` | `asymptotic` |
 | `explain` | `asymptotic` |
+| `finite_part` | `asymptotic` |
 | `hyperasymptotic_series` | `asymptotic` |
 | `implicit` | `asymptotic` |
 | `integrate` | `asymptotic` |
@@ -65,6 +69,7 @@ The root namespace contains **66** primary entry points. Specialized theorem, ge
 | `puiseux_series` | `asymptotic` |
 | `regular_perturbation` | `asymptotic` |
 | `relation` | `asymptotic` |
+| `residue` | `asymptotic` |
 | `root` | `asymptotic` |
 | `rsolve` | `asymptotic` |
 | `series` | `asymptotic` |
@@ -90,6 +95,7 @@ Specialized/result/building-block API; import from its defining submodule.
 | `AsymptoticObligation` | `asymptotic.obligations` |
 | `BalanceTerm` | `asymptotic.dominant` |
 | `BranchChoice` | `asymptotic.puiseux` |
+| `CoefficientAsymptotic` | `asymptotic.coefficient_asymptotics` |
 | `CoefficientExpansionObligation` | `asymptotic.obligations` |
 | `ComparabilityFactorObligation` | `asymptotic.obligations` |
 | `CompositionLayer` | `asymptotic.decomposition` |
@@ -105,6 +111,8 @@ Specialized/result/building-block API; import from its defining submodule.
 | `DominantBalanceBranch` | `asymptotic.dominant` |
 | `DominantBalanceCandidate` | `asymptotic.dominant` |
 | `DominantBalanceCertificate` | `asymptotic.dominant` |
+| `EvaluationResult` | `asymptotic.evaluation` |
+| `EvaluationStage` | `asymptotic.evaluation` |
 | `ExpLogExtension` | `asymptotic.tower` |
 | `ExpLogTower` | `asymptotic.tower` |
 | `ExponentialDichotomyCertificate` | `asymptotic.remainder_theorems` |
@@ -122,6 +130,7 @@ Specialized/result/building-block API; import from its defining submodule.
 | `JointNewtonTerm` | `asymptotic.multivariate_implicit` |
 | `LazySparseSeries` | `asymptotic.sparse` |
 | `LazyTerm` | `asymptotic.sparse` |
+| `LocalCoefficientResult` | `asymptotic.local_coefficients` |
 | `LogExpInverseResult` | `asymptotic.general_ops` |
 | `LogExpScale` | `asymptotic.exp_log_scale` |
 | `LogarithmicScaleObligation` | `asymptotic.obligations` |
@@ -133,7 +142,6 @@ Specialized/result/building-block API; import from its defining submodule.
 | `MultivariateImplicitRegime` | `asymptotic.multivariate_implicit` |
 | `MultivariateLaplaceCertificate` | `asymptotic.multivariate_laplace` |
 | `MultivariateStationaryPoint` | `asymptotic.multivariate_laplace` |
-| `stationary_point_geometry` | `asymptotic.multivariate_laplace` |
 | `NestedLevel` | `asymptotic.nested` |
 | `NewtonCandidate` | `asymptotic.puiseux` |
 | `NewtonPolyhedronTerm` | `asymptotic.multivariate` |
@@ -147,11 +155,10 @@ Specialized/result/building-block API; import from its defining submodule.
 | `OscillatoryFactor` | `asymptotic.periodic` |
 | `ParameterStratum` | `asymptotic.stratification` |
 | `PeriodicDecomposition` | `asymptotic.periodic` |
+| `PeriodicSolvabilityResult` | `asymptotic.resonance` |
 | `PropertyKnowledge` | `asymptotic.function_properties` |
 | `PropertyProvenance` | `asymptotic.function_properties` |
 | `PropertyRule` | `asymptotic.function_properties` |
-| `PeriodicSolvabilityResult` | `asymptotic.resonance` |
-| `periodic_solvability_conditions` | `asymptotic.resonance` |
 | `PuiseuxSeries` | `asymptotic.puiseux` |
 | `PuiseuxTerm` | `asymptotic.puiseux` |
 | `RamificationModel` | `asymptotic.monomial` |
@@ -189,17 +196,18 @@ Specialized/result/building-block API; import from its defining submodule.
 | `canonical_parameter_monomial` | `asymptotic.monomial` |
 | `canonical_recursive_logexp_monomial` | `asymptotic.logexp_transseries` |
 | `canonicalize_transcendentals` | `asymptotic.decomposition` |
-| `ramification_index` | `asymptotic.monomial` |
 | `compare_asymptotic_monomials` | `asymptotic.monomial` |
 | `compare_log_exp_scales` | `asymptotic.exp_log_scale` |
 | `compare_monomials` | `asymptotic.transseries` |
 | `compose_analytic_terms` | `asymptotic.frontier` |
 | `critical_parameter_expressions` | `asymptotic.parameter_auto` |
+| `cubic_saddle_transition` | `asymptotic.uniform_transitions` |
 | `decide` | `asymptotic.function_properties` |
 | `dependent_taylor_balance_terms` | `asymptotic.dominant` |
 | `domain_contains_decision` | `asymptotic.function_properties` |
 | `entails` | `asymptotic.function_properties` |
 | `function_property_rules` | `asymptotic.function_properties` |
+| `gaussian_endpoint_transition` | `asymptotic.uniform_transitions` |
 | `infinitesimal_ideal_decision` | `asymptotic.asymptotic_field` |
 | `lift_dominant_balance_branches` | `asymptotic.dominant` |
 | `lift_transseries_balance_branches` | `asymptotic.dominant` |
@@ -211,13 +219,17 @@ Specialized/result/building-block API; import from its defining submodule.
 | `nonlinear_differential_balance_terms` | `asymptotic.nonlinear_ode` |
 | `ordered_transseries_terms` | `asymptotic.transseries` |
 | `parameter_symbols` | `asymptotic.parameter_auto` |
+| `periodic_solvability_conditions` | `asymptotic.resonance` |
 | `polynomial_balance_terms` | `asymptotic.dominant` |
+| `quartic_saddle_transition` | `asymptotic.uniform_transitions` |
+| `ramification_index` | `asymptotic.monomial` |
 | `rational_decomposition` | `asymptotic.decomposition` |
 | `rational_valuation` | `asymptotic.dominant` |
 | `recursive_logexp_scale` | `asymptotic.logexp_transseries` |
 | `require_decision` | `asymptotic.function_properties` |
 | `simplify_parameter_strata` | `asymptotic.stratification` |
 | `specialize_expression` | `asymptotic.parameter_auto` |
+| `stationary_point_geometry` | `asymptotic.multivariate_laplace` |
 | `stratify_parameter_cases` | `asymptotic.stratification` |
 | `transseries_balance_terms` | `asymptotic.dominant` |
 | `transseries_valuation` | `asymptotic.transseries` |

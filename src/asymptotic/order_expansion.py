@@ -15,7 +15,9 @@ from dataclasses import dataclass
 
 import sympy as sp
 
+from ._series_germ import prepare_series_germ
 from ._symbolic_policy import bounded_limit
+from .evaluation import proof_stage
 
 
 class ExpansionBudgetExceeded(TimeoutError):
@@ -79,6 +81,7 @@ class OrderedMultiseries:
     remainder: sp.Expr | None
     method: str
     reason: str | None = None
+    conditions: tuple[sp.Basic, ...] = ()
 
     @property
     def certified(self) -> bool:
@@ -148,6 +151,7 @@ def expand_to_order(
     order: int,
     timeout: float = 10.0,
     max_ops: int = 450,
+    assumptions: sp.Basic = sp.S.true,
 ) -> OrderedMultiseries:
     """Expand to inclusive algebraic order (SymPy's ``n=order+1``).
 
@@ -155,7 +159,7 @@ def expand_to_order(
     Only directed-real germs at finite real points and +/- infinity are
     currently handled.  ``status='unknown'`` on unsupported input/budget.
     """
-    expr, point = sp.sympify(expr), sp.sympify(point)
+    expr, point, assumptions = map(sp.sympify, (expr, point, assumptions))
     if not isinstance(variable, sp.Symbol):
         raise TypeError("variable must be a SymPy Symbol")
     if isinstance(order, bool) or not isinstance(order, int):
@@ -182,24 +186,29 @@ def expand_to_order(
 
     if sp.count_ops(expr) > max_ops:
         return unknown("expression exceeds the symbolic operation budget")
+    branch, expansion_point, conditions, reason = prepare_series_germ(
+        expr, variable, point, assumptions
+    )
+    if reason is not None:
+        return unknown(reason)
     t = sp.Dummy("_local_small", positive=True)
-    if point is sp.oo:
+    if expansion_point is sp.oo:
         substitution = 1 / t
         back = 1 / variable
-    elif point is -sp.oo:
+    elif expansion_point is -sp.oo:
         substitution = -1 / t
         back = -1 / variable
-    elif point.is_real is True and point.is_finite is True:
-        substitution = point + t
-        back = variable - point
+    elif expansion_point.is_real is True and expansion_point.is_finite is True:
+        substitution = expansion_point + t
+        back = variable - expansion_point
     else:
         return unknown("only real finite points and real infinities are supported")
 
     # xreplace avoids the original variable's assumptions contaminating
     # the positive one-sided local coordinate.
-    local = expr.xreplace({variable: substitution})
+    local = branch.xreplace({variable: substitution})
     try:
-        with _symbolic_budget(timeout):
+        with proof_stage("Laurent-log series"), _symbolic_budget(timeout):
             # Native exact Laurent--logarithmic polynomials need no expensive
             # general-purpose series algorithm or speculative term stream.
             # Avoid expanding huge integer powers just to identify a constant.
@@ -219,12 +228,26 @@ def expand_to_order(
                         sp.expand(kept.xreplace({t: back})),
                         dropped.xreplace({t: back}),
                         "exact_laurent_log",
+                        conditions=conditions,
                     )
 
             # Complex analytic/special-function nodes (polylog, sqrt, ...)
             # are expanded only as far as mathematically requested. There is
             # no n->2*n loop or attempt to collect 8 arbitrary nonzero terms.
-            result = sp.series(local, t, 0, order + 1)
+            from .special_function_tail_corrections import (
+                lambert_series_model,
+                requires_lambert_series,
+            )
+
+            if local.has(sp.LambertW) and requires_lambert_series(local, t, sp.S.Zero):
+                model = lambert_series_model(local, t, order + 1)
+                if model is None:
+                    return unknown("Lambert W branch has no verified local jet")
+                result = sp.series(model, t, 0, order + 1) + sp.Order(
+                    t ** (order + 1), (t, 0)
+                )
+            else:
+                result = sp.series(local, t, 0, order + 1)
             big_o = result.getO() if hasattr(result, "getO") else None
             prefix = result.removeO() if hasattr(result, "removeO") else result
             normalized = _normalize_laurent_log(prefix, t, order)
@@ -262,6 +285,7 @@ def expand_to_order(
                 value,
                 remainder,
                 "sympy_order_series",
+                conditions=conditions,
             )
     except (ExpansionBudgetExceeded, TimeoutError):
         return unknown("symbolic expansion exceeded the time budget")

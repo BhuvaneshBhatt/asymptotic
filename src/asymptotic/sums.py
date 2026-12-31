@@ -12,7 +12,7 @@ reported as formal rather than certified.
 from __future__ import annotations
 
 import builtins
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 import sympy as sp
@@ -21,8 +21,14 @@ from sympy.concrete.gosper import gosper_sum
 
 from ._polynomial_bounds import bounded_degree
 from ._power_simplify import analytic_powsimp
+from ._series_germ import prepare_series_germ, specialize_germ_parameters
 from ._symbolic_errors import SYMBOLIC_ERRORS
-from ._symbolic_policy import bounded_assumption_sign, bounded_limit, bounded_primitive
+from ._symbolic_policy import (
+    bounded_assumption_entails,
+    bounded_assumption_sign,
+    bounded_definite_integral,
+    bounded_limit,
+)
 from .context import AsymptoticContext
 from .instrumentation import record_symbolic_event
 from .remainder import Remainder
@@ -130,6 +136,7 @@ class SumResult:
     reduction: sp.Sum | None = None
     transformation: tuple[sp.Symbol, sp.Expr] | None = None
     certificate: object | None = None
+    conditions: tuple[sp.Basic, ...] = ()
 
     @property
     def certified(self) -> bool:
@@ -190,9 +197,56 @@ def _exact_sum(reduction: sp.Sum) -> sp.Expr | None:
         value = reduction.doit()
     except SYMBOLIC_ERRORS:
         return None
-    if value == reduction or value.has(sp.Sum):
+    if value == reduction or value.has(sp.Sum, sp.nan, sp.zoo):
         return None
     return sp.sympify(value)
+
+
+def _infinite_geometric_sum(reduction, assumptions):
+    """Evaluate scalar geometric sums only on proven convergence fibers."""
+    if len(reduction.limits) != 1:
+        return None
+    variable, lower, upper = reduction.limits[0]
+    if (
+        upper is not sp.oo
+        or lower.is_nonnegative is not True
+        or lower.is_integer is not True
+    ):
+        return None
+    coefficient, power = reduction.function.as_independent(variable, as_Add=False)
+    if power.func is sp.exp:
+        argument = power.args[0]
+        rate = sp.diff(argument, variable)
+        offset = sp.expand(argument - rate * variable)
+        if rate.has(variable) or offset.has(variable):
+            return None
+        base = sp.exp(rate)
+        coefficient *= sp.exp(offset)
+        converges = sp.re(rate) < 0
+    elif power.is_Pow and power.exp == variable and not power.base.has(variable):
+        base = power.base
+        converges = (
+            sp.And(-1 < base, base < 1) if base.is_real is True else sp.Abs(base) < 1
+        )
+    else:
+        return None
+    if bounded_assumption_entails(converges, assumptions) is not True:
+        return None
+    value = coefficient * base**lower / (1 - base)
+    value, _, _ = specialize_germ_parameters(value, variable, sp.oo, assumptions)
+    return value
+
+
+def _checked_series(expression, parameter, point, terms, assumptions):
+    expression, point, _, reason = prepare_series_germ(
+        expression, parameter, sp.sympify(point), assumptions
+    )
+    if reason is not None:
+        return None
+    try:
+        return sp.series(expression, parameter, point, terms).removeO()
+    except SYMBOLIC_ERRORS:
+        return None
 
 
 def _termwise_series(
@@ -203,6 +257,7 @@ def _termwise_series(
     parameter: sp.Symbol,
     point: sp.Expr,
     terms: int,
+    assumptions: sp.Basic,
 ) -> tuple[sp.Expr, UniformSummationCertificate | None] | None:
     """Expand in the external parameter and sum the finite prefix termwise.
 
@@ -213,10 +268,24 @@ def _termwise_series(
 
     if parameter in sp.Tuple(lower, upper).free_symbols:
         return None
-    try:
-        series = sp.series(summand, parameter, point, terms).removeO()
-    except (TypeError, ValueError, NotImplementedError, *SYMBOLIC_ERRORS):
-        return None
+    cert = fixed_finite_uniformity(lower, upper, parameter)
+    series = _checked_series(summand, parameter, point, terms, assumptions)
+    if series is None:
+        # A small fixed lattice can establish the germ on each fiber even
+        # when formal expansion at a free summation index cannot.
+        if cert is None or not (
+            lower.is_Integer and upper.is_Integer and upper - lower <= 63
+        ):
+            return None
+        prefixes = [
+            _checked_series(
+                summand.subs(variable, k), parameter, point, terms, assumptions
+            )
+            for k in range(int(lower), int(upper) + 1)
+        ]
+        if any(prefix is None for prefix in prefixes):
+            return None
+        return analytic_powsimp(sp.Add(*prefixes)), cert
     if series == summand and parameter not in summand.free_symbols:
         return None
     total = sp.S.Zero
@@ -225,12 +294,10 @@ def _termwise_series(
         if value is None:
             return None
         total += value
-    try:
-        total = sp.series(total, parameter, point, terms).removeO()
-    except (TypeError, ValueError, NotImplementedError, *SYMBOLIC_ERRORS):
-        pass
+    truncated = _checked_series(total, parameter, point, terms, assumptions)
+    if truncated is not None:
+        total = truncated
     record_symbolic_event("sum_series")
-    cert = fixed_finite_uniformity(lower, upper, parameter)
     if cert is None:
         cert = geometric_uniformity(
             summand, variable, lower, upper, parameter, point, terms
@@ -564,6 +631,7 @@ def _riemann_sum(
     parameter: sp.Symbol,
     point: sp.Expr,
     terms: int,
+    assumptions: sp.Basic,
 ) -> tuple[sp.Expr, tuple[sp.Symbol, sp.Expr]] | None:
     """Return the leading scaled-lattice integral for a Riemann-sum regime."""
 
@@ -579,10 +647,9 @@ def _riemann_sum(
     if lo is None or hi is None:
         return None
     scaled = analytic_powsimp(parameter * summand.xreplace({variable: parameter * x}))
-    primitive = bounded_primitive(scaled, x, allow_general=True)
-    if primitive is None:
+    integral = bounded_definite_integral(scaled, x, lo, hi, assumptions=assumptions)
+    if integral is None:
         return None
-    integral = analytic_powsimp(primitive.subs(x, hi) - primitive.subs(x, lo))
     try:
         expression = sp.series(integral, parameter, point, terms).removeO()
     except (TypeError, ValueError, NotImplementedError, *SYMBOLIC_ERRORS):
@@ -651,7 +718,10 @@ def _euler_maclaurin(
         *SYMBOLIC_ERRORS,
     ):
         return None
-    if approximation.has(sp.Integral, sp.Sum) or error.has(sp.Integral, sp.Sum):
+    if any(
+        item.has(sp.Integral, sp.Sum, sp.AccumBounds, sp.nan, sp.zoo)
+        for item in (approximation, error)
+    ):
         return None
     try:
         expanded = sp.series(
@@ -784,54 +854,57 @@ def _recurrence_sum(
     point: sp.Expr,
     terms: int,
 ):
-    """Generate an exact recurrence and hand it to ``rsolve``."""
+    """Solve a finite partial sum or a proved finite-support telescoping problem."""
     from .rsolve import rsolve
 
+    if parameter in lower.free_symbols:
+        return None
     seq = sp.Function("S")
+    cert = None
     endpoint = endpoint_recurrence(summand, variable, lower, upper, parameter)
     if endpoint is not None:
         _unit, rhs = endpoint
         recurrence = seq(parameter + 1) - seq(parameter) - rhs
-        initial = _exact_sum(
-            sp.Sum(summand, (variable, lower, upper.subs(parameter, 0)))
-        )
-        conditions = {seq(0): initial} if initial is not None else None
-        for initial_data in (conditions, None):
-            try:
-                solved = rsolve(
-                    recurrence,
-                    seq(parameter),
-                    parameter,
-                    point=point,
-                    terms=terms,
-                    initial_conditions=initial_data,
-                )
-                return solved.expression, None, solved.status
-            except (ValueError, NotImplementedError, TypeError, *SYMBOLIC_ERRORS):
-                continue
-
-    if upper is not sp.oo:
+        shift = upper - parameter
+        start = sp.Max(0, lower - shift - 1)
+        if not start.is_Integer:
+            return None
+        initial_upper = upper.subs(parameter, start)
+        initial = _exact_sum(sp.Sum(summand, (variable, lower, initial_upper)))
+        if initial is None or initial.is_finite is not True:
+            return None
+        initial_data = {seq(start): initial}
+    elif (
+        upper is sp.oo
+        and parameter.is_integer
+        and parameter.is_nonnegative
+        and summand == sp.binomial(parameter, variable)
+        and lower.is_integer
+        and lower.is_nonnegative
+    ):
+        # Each shifted binomial vanishes beyond its upper index. This
+        # justifies telescoping before any recurrence constants are fitted.
+        cert = zeilberger_recurrence(summand, variable, parameter)
+        if cert is None or cert.coeffs[-1].is_zero is not False or not cert.replay():
+            return None
+        g = analytic_powsimp(cert.rational_certificate * summand)
+        lo = _boundary_value(g, variable, lower)
+        hi = _boundary_value(g, variable, sp.oo)
+        if lo is None or hi is None:
+            return None
+        recurrence = builtins.sum(
+            c * seq(parameter + j) for j, c in enumerate(cert.coeffs)
+        ) - (hi - lo)
+        initial_data = {}
+        for j in range(len(cert.coeffs) - 1):
+            value = _exact_sum(
+                sp.Sum(summand.subs(parameter, j), (variable, lower, upper))
+            )
+            if value is None or value.is_finite is not True:
+                return None
+            initial_data[seq(j)] = value
+    else:
         return None
-    cert = zeilberger_recurrence(summand, variable, parameter)
-    if cert is None:
-        return None
-    g = analytic_powsimp(cert.rational_certificate * summand)
-    lo = _boundary_value(g, variable, lower)
-    hi = _boundary_value(g, variable, sp.oo)
-    if lo is None or hi is None:
-        return None
-    boundary = analytic_powsimp(hi - lo)
-    recurrence = (
-        builtins.sum(c * seq(parameter + j) for j, c in enumerate(cert.coeffs))
-        - boundary
-    )
-    conditions = {}
-    for j in range(len(cert.coeffs) - 1):
-        value = _exact_sum(sp.Sum(summand.subs(parameter, j), (variable, lower, upper)))
-        if value is None:
-            conditions = {}
-            break
-        conditions[seq(j)] = value
     try:
         solved = rsolve(
             recurrence,
@@ -839,9 +912,16 @@ def _recurrence_sum(
             parameter,
             point=point,
             terms=terms,
-            initial_conditions=conditions or None,
+            initial_conditions=initial_data,
+            method="exact",
         )
-    except (ValueError, NotImplementedError, TypeError, *SYMBOLIC_ERRORS):
+    except SYMBOLIC_ERRORS:
+        return None
+    allowed = (summand.free_symbols | lower.free_symbols | upper.free_symbols) - {
+        variable
+    }
+    allowed.add(parameter)
+    if solved.exact_solution is None or solved.exact_solution.free_symbols - allowed:
         return None
     record_symbolic_event("sum_zeilberger")
     return solved.expression, cert, solved.status
@@ -857,32 +937,62 @@ def _multidimensional_sum(
     point: sp.Expr,
     terms: int,
     method: str,
+    assumptions: sp.Basic,
 ):
     """Evaluate separable multidimensional sums by exact tensor factorization."""
     if not (len(variables) == len(lowers) == len(uppers)) or not variables:
         raise ValueError(
             "multidimensional variables and bounds must have equal nonzero length"
         )
+    if not all(isinstance(index, sp.Symbol) for index in variables):
+        raise TypeError("summation variables must be symbols")
+    if len(set(variables)) != len(variables) or parameter in variables:
+        raise ValueError(
+            "summation variables and the asymptotic parameter must be distinct"
+        )
+    if any(bound.has(*variables) for bound in (*lowers, *uppers)):
+        # A dependent bound describes a nested lattice region, so the product
+        # of independent one-dimensional sums does not describe its value.
+        if method in {"exact", "auto"}:
+            reduction = sp.Sum(summand, *zip(variables, lowers, uppers))
+            exact = _exact_sum(reduction)
+            if exact is not None:
+                return exact, "multidimensional-nested-exact", "EXACT", None
+        return None
     factors = separable_multisum(summand, variables)
     if factors is None:
+        if method in {"exact", "auto"}:
+            exact = _exact_sum(sp.Sum(summand, *zip(variables, lowers, uppers)))
+            if exact is not None:
+                return exact, "multidimensional-nested-exact", "EXACT", None
+        if method not in {"auto", "series"}:
+            return None
         # Fixed finite boxes admit rigorous termwise expansion by direct nesting.
         if all(
             fixed_finite_uniformity(a, b, parameter) for a, b in zip(lowers, uppers)
         ):
             expr = summand
             try:
-                prefix = sp.series(expr, parameter, point, terms).removeO()
+                prefix = _checked_series(expr, parameter, point, terms, assumptions)
+                if prefix is None:
+                    return None
                 for v, a, b in zip(variables, lowers, uppers):
                     value = _exact_sum(sp.Sum(prefix, (v, a, b)))
                     if value is None:
                         return None
                     prefix = value
-                return analytic_powsimp(prefix), "multidimensional-termwise", None
+                return (
+                    analytic_powsimp(prefix),
+                    "multidimensional-termwise",
+                    "CERTIFIED",
+                    None,
+                )
             except (ValueError, TypeError, NotImplementedError, *SYMBOLIC_ERRORS):
                 return None
         return None
     expression = sp.S.One
     certificates = []
+    statuses = []
     for factor, v, a, b in zip(factors, variables, lowers, uppers):
         result = sum(
             factor,
@@ -893,14 +1003,17 @@ def _multidimensional_sum(
             point=point,
             terms=terms,
             method=method,
+            assumptions=assumptions,
         )
         if result.status == "UNKNOWN":
             return None
         expression *= result.expression
         certificates.append(result.certificate)
+        statuses.append(result.status)
     return (
         analytic_powsimp(expression),
         "multidimensional-separable",
+        "EXACT" if all(status == "EXACT" for status in statuses) else "FORMAL",
         tuple(certificates),
     )
 
@@ -917,6 +1030,7 @@ class _SumRouteProblem:
     method: str
     normalization: object | None
     reduction: sp.Sum
+    assumptions: sp.Basic
 
 
 def _sum_route_applicable(route: str):
@@ -930,6 +1044,8 @@ def _sum_route_hypotheses(_problem: _SumRouteProblem) -> tuple[sp.Expr, ...]:
 def _sum_route_construct(route: str, p: _SumRouteProblem) -> SumResult | None:
     if route == "exact":
         exact = _exact_sum(p.reduction)
+        if exact is None:
+            exact = _infinite_geometric_sum(p.reduction, p.assumptions)
         if exact is None:
             return None
         record_symbolic_event("sum_exact")
@@ -950,7 +1066,14 @@ def _sum_route_construct(route: str, p: _SumRouteProblem) -> SumResult | None:
         )
     if route == "series":
         data = _termwise_series(
-            p.summand, p.variable, p.lower, p.upper, p.parameter, p.point, p.terms
+            p.summand,
+            p.variable,
+            p.lower,
+            p.upper,
+            p.parameter,
+            p.point,
+            p.terms,
+            p.assumptions,
         )
         if data is None:
             return None
@@ -1096,7 +1219,14 @@ def _sum_route_construct(route: str, p: _SumRouteProblem) -> SumResult | None:
         )
     if route == "riemann":
         data = _riemann_sum(
-            p.summand, p.variable, p.lower, p.upper, p.parameter, p.point, p.terms
+            p.summand,
+            p.variable,
+            p.lower,
+            p.upper,
+            p.parameter,
+            p.point,
+            p.terms,
+            p.assumptions,
         )
         if data is None:
             return None
@@ -1214,7 +1344,7 @@ def sum(
     summand = summand.xreplace(integer_indices).xreplace(
         {integer: index for index, integer in integer_indices.items()}
     )
-    return _sum_impl(
+    result = _sum_impl(
         summand,
         variable,
         lower,
@@ -1224,7 +1354,13 @@ def sum(
         terms=terms,
         method=method,
         normalization=None,
+        assumptions=assumptions,
     )
+    if assumptions is not sp.S.true:
+        return replace(
+            result, conditions=tuple(dict.fromkeys((*result.conditions, assumptions)))
+        )
+    return result
 
 
 def _sum_impl(
@@ -1238,9 +1374,16 @@ def _sum_impl(
     terms: int,
     method: SumMethod,
     normalization: object | None,
+    assumptions: sp.Basic = sp.S.true,
 ) -> SumResult:
     if not isinstance(parameter, sp.Symbol):
         raise TypeError("parameter must be a symbol")
+    if terms < 1:
+        raise ValueError("terms must be positive")
+    if method not in SUM_METHODS:
+        raise ValueError("unknown asymptotic sum method")
+    if assumptions is sp.false:
+        raise ValueError("summation assumptions must admit a parameter value")
     if isinstance(variable, tuple):
         variables = tuple(variable)
         lowers = tuple(map(sp.sympify, lower)) if isinstance(lower, tuple) else ()
@@ -1254,6 +1397,7 @@ def _sum_impl(
             point=point,
             terms=terms,
             method=method,
+            assumptions=assumptions,
         )
         reduction = sp.Sum(
             sp.sympify(summand),
@@ -1271,7 +1415,7 @@ def _sum_impl(
                 "UNKNOWN",
                 reduction=reduction,
             )
-        expression, route, cert = multi
+        expression, route, status, cert = multi
         return _series_result(
             expression,
             variables,
@@ -1280,34 +1424,26 @@ def _sum_impl(
             parameter,
             point,
             route,
-            "CERTIFIED" if route == "multidimensional-termwise" else "FORMAL",
-            remainder=None,
+            status,
+            remainder=Remainder.exact_zero(parameter, point)
+            if status == "EXACT"
+            else None,
             reduction=reduction,
             certificate=cert,
             terms=terms,
         )
     if not isinstance(variable, sp.Symbol):
         raise TypeError("variable must be a symbol or tuple of symbols")
-    if terms < 1:
-        raise ValueError("terms must be positive")
-    methods = {
-        "auto",
-        "exact",
-        "series",
-        "summation-by-parts",
-        "euler-maclaurin",
-        "mellin",
-        "riemann",
-        "saddle",
-        "zeilberger",
-        "poisson",
-        "oscillatory",
-    }
-    if method not in methods:
-        raise ValueError("unknown asymptotic sum method")
+    if variable == parameter:
+        raise ValueError("the asymptotic parameter cannot be a summation variable")
     summand = sp.sympify(summand)
     lower = sp.sympify(lower)
     upper = sp.sympify(upper)
+    if any(
+        bound.is_number and bound.is_finite and bound.is_integer is False
+        for bound in (lower, upper)
+    ):
+        raise ValueError("discrete summation requires integer endpoints")
     reduction = sp.Sum(summand, (variable, lower, upper))
 
     problem = _SumRouteProblem(
@@ -1321,6 +1457,7 @@ def _sum_impl(
         method,
         normalization,
         reduction,
+        assumptions,
     )
     context = AsymptoticContext(parameter, point=point)
     for decision in _SUM_ROUTE_REGISTRY.candidates(problem, context=context):

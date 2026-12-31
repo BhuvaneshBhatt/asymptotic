@@ -1,6 +1,7 @@
 """Documentation examples are executable contracts, not copied snippets."""
 
 from examples.advanced_saddles_and_sums import main as advanced_saddle_example
+from examples.coefficients_and_transitions import main as coefficient_example
 from examples.common_algebra import main as algebra_example
 from examples.expert.certified_green import main as green_example
 from examples.expert.computational_complexity import main as complexity_example
@@ -18,5 +19,6 @@ def test_documentation_examples_execute():
         complexity_example,
         probability_example,
         advanced_saddle_example,
+        coefficient_example,
     ):
         example()

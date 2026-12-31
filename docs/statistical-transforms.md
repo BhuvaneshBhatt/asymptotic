@@ -25,7 +25,7 @@ The high-level statistical APIs reuse the probability, expectation, summation, S
 Q(p) = inf { x : F(x) >= p }.
 ```
 
-Exact distribution quantiles are used first. This is essential for discrete laws, where solving `F(x) = p` is generally wrong because the CDF has jumps and a requested probability need not be attained exactly. If an exact generalized inverse is unavailable for a lattice distribution, the function returns `UNKNOWN` instead of substituting equality inversion. Equality-based local inversion remains available for continuous distributions when a unique real CDF branch can be identified.
+At probability zero or one the API returns the lower or upper support endpoint. Finite atomic laws use cumulative masses and retain the first point that reaches the requested probability. For other lattice laws, the result is `UNKNOWN` if the generalized inverse cannot be established. Continuous inversion checks support membership and the CDF equation. Exact inversion also requires strict monotonicity. Inverting an approximate CDF yields at most a formal result without a separate bound in quantile coordinates.
 
 ## Certification replay
 
@@ -48,3 +48,11 @@ At a finite univariate real point, two-sided real relations are certified only w
 `solve` accepts parameter-dependent algebraic equations together with inequalities. For transcendental coefficient fields it first tries the MRV/Hardy polynomial backend: coefficient valuations determine the lower Newton polygon, characteristic equations determine leading balances, and recursive translated lifting supplies corrections. Identically zero roots are extracted with multiplicity. For real-domain problems, an asymptotic Sturm sequence can independently certify the number and multiplicities of eventual real roots.
 
 When the MRV backend does not apply, exact algebraic branches remain a useful fallback. Domain constraints, requested dependent-variable limits, explicit assumptions, and eventual inequalities are tested on exact branches before truncation. The local implicit/Puiseux backend remains available for singular branches and prescribed dependent-variable limits.
+
+### Directed limits and error domains
+
+`cdf`, `survival`, `hazard`, and `cumulative_hazard` accept the same `direction` and `assumptions` options as `probability`. At a finite point, `direction="-"` approaches from below and `direction="+"` approaches from above. A finite error bound applies only at values accepted by its `at` method, including any restrictions on auxiliary parameters supplied through `substitutions`.
+
+A discrete hazard at an atom uses the mass at that atom divided by the probability of reaching or exceeding that value. Cumulative hazard uses strict survival. A large-deviation rate accepts a positive custom `speed`. Certification requires the logarithmic error divided by that speed to tend to zero.
+
+On a finite support, entropy and divergence sum over atom masses. A zero reference mass contributes zero, and positive reference mass at an atom with zero target mass gives infinite divergence. Continuous laws ignore support differences of Lebesgue measure zero, such as a single endpoint.

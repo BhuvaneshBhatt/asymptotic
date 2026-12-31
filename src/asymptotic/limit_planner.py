@@ -11,6 +11,8 @@ from time import perf_counter
 
 import sympy as sp
 
+from .evaluation import proof_stage
+
 
 @dataclass(frozen=True)
 class LimitPlan:
@@ -49,7 +51,8 @@ def measure_limit_stage(stage: str):
     start = perf_counter()
     _COUNTS[stage] += 1
     try:
-        yield
+        with proof_stage(stage):
+            yield
     finally:
         _SECONDS[stage] += perf_counter() - start
 

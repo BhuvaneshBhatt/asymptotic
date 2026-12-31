@@ -116,9 +116,26 @@ def test_stokes_boundary_scaling_is_detected_and_smoothed():
     scale = ExponentialScale(chi, 1, 1, (0,), (sp.pi / 2,), "adjacent")
     geometry = analyze_stokes_geometry(scale, n)
     assert geometry.hypotheses_verified and geometry.stokes
+    assert geometry.boundary_variable == c
     transition = stokes_transition(scale, n)
     assert transition.hypotheses_verified
     assert transition.smoothing_approximation is not None
+
+
+def test_stokes_boundary_requires_growing_singulant():
+    n = sp.Symbol("n", positive=True)
+    scale = ExponentialScale(1, 1, 1, (0,), (sp.pi / 2,), "adjacent")
+    geometry = analyze_stokes_geometry(scale, n)
+    assert not geometry.hypotheses_verified
+    assert stokes_transition(scale, n).smoothing_approximation is None
+
+
+def test_anti_stokes_boundary_has_no_stokes_switch():
+    n = sp.Symbol("n", positive=True)
+    scale = ExponentialScale(sp.I * n, 1, 1, (0,), (sp.pi / 2,), "adjacent")
+    geometry = analyze_stokes_geometry(scale, n)
+    assert geometry.hypotheses_verified and geometry.anti_stokes
+    assert stokes_transition(scale, n).smoothing_approximation is None
 
 
 def test_uniform_zero_dispatch_uses_shared_turning_map():

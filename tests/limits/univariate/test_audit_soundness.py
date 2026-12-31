@@ -131,7 +131,7 @@ def test_real_principal_log_norm_has_two_sided_pole_conflict():
     assert limit(e, x, 0, return_result=True).status is LimitStatus.DOES_NOT_EXIST
 
 
-def test_0721_cluster_certificate_precedes_geometry():
+def test_radial_oscillation_skips_geometric_reduction():
     from asymptotic.instrumentation import symbolic_metrics
 
     x, y = sp.symbols("x y", real=True)
@@ -140,7 +140,7 @@ def test_0721_cluster_certificate_precedes_geometry():
     with symbolic_metrics() as metrics:
         result = limit(expr, (x, y), (0, 0), return_result=True)
     assert result.status is LimitStatus.DOES_NOT_EXIST
-    assert result.evidence[0].method == "vanishing_perturbation_cluster"
+    assert {item.value for item in result.evidence} == {-1, 1}
     assert metrics.radial_reduction_calls == metrics.path_conflict_calls == 0
 
 

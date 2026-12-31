@@ -93,7 +93,10 @@ def branch_boundary_certificate(expr, x, point, domain, assumptions):
                 argument, exponent = atom.base, atom.exp
             else:
                 continue
-            at = sp.simplify(sp.expand_complex(argument.subs(t, 0)))
+            center = argument.subs(t, 0)
+            if center.is_nonnegative is True or center.is_real is False:
+                continue
+            at = sp.simplify(sp.expand_complex(center))
             if _sign(at, assumptions) != -1:
                 continue
             imaginary = sp.refine(sp.im(sp.expand_complex(argument)), assumptions)
@@ -544,6 +547,22 @@ def scalar_limit_certificate(expr, x, point, domain, assumptions):
         and domain.rhs == point
     ):
         return None
+    from .discontinuous_tail_germs import shrinking_floor_jump_certificate
+    from .integral_definition_germs import laplace_endpoint_certificate
+    from .oscillatory_normal_form import (
+        periodic_tail_conflict,
+        shifted_phase_certificate,
+    )
+
+    for provider in (
+        shifted_phase_certificate,
+        periodic_tail_conflict,
+        shrinking_floor_jump_certificate,
+        laplace_endpoint_certificate,
+    ):
+        certificate = provider(expr, x, point, domain, assumptions)
+        if certificate is not None:
+            return certificate
     from .exponential_log_derivative_germs import exponential_log_derivative_certificate
 
     logarithmic_derivative = exponential_log_derivative_certificate(
@@ -1578,7 +1597,23 @@ def expint_integer_certificate(expr, x, point, domain):
     atoms = expr.atoms(sp.expint)
     if not atoms:
         return None
+    # The positive exponential chart makes an arctangent approaching pi/2
+    # an ordinary Taylor germ and retains the sign of the principal-log cut.
+    if point in (sp.oo, -sp.oo) and domain is sp.true and not expr.has(sp.Float):
+        sign = 1 if point is sp.oo else -1
+        exponential = sp.exp(sign * x)
+        arctangent = sp.atan(exponential)
+        if any(atom.has(arctangent) for atom in atoms):
+            t = sp.Dummy("expint_radius", positive=True)
+            expr = expr.xreplace({arctangent: sp.pi / 2 - sp.atan(t)})
+            expr = expr.subs(x, -sign * sp.log(t))
+            x, point, atoms = t, sp.S.Zero, expr.atoms(sp.expint)
     transformed = expr
+    two_sided = (
+        point not in (sp.oo, -sp.oo)
+        and not (x.is_positive is True and point == 0)
+        and domain is sp.S.true
+    )
     w = sp.Dummy("small_expint")
     for atom in atoms:
         n, arg = atom.args
@@ -1594,11 +1629,6 @@ def expint_integer_certificate(expr, x, point, domain):
         coefficient = sp.expand(dependence).coeff(symbol)
         av = bounded_limit(arg, x, point, allow_general=True)
         if av == 0:
-            two_sided = (
-                point not in (sp.oo, -sp.oo)
-                and not (x.is_positive is True and point == 0)
-                and domain is sp.S.true
-            )
             if (
                 two_sided
                 and bounded_limit(arg, x, point, direction="-", allow_general=True) != 0
@@ -1639,17 +1669,12 @@ def expint_integer_certificate(expr, x, point, domain):
             transformed = transformed.xreplace({atom: sp.S.Zero})
         else:
             return None
-    value = bounded_limit(sp.simplify(transformed), x, point, allow_general=True)
+    transformed = sp.simplify(transformed)
+    value = bounded_limit(transformed, x, point, allow_general=True)
     if value is None or value.has(x, sp.nan, sp.zoo, sp.AccumBounds, sp.Limit):
         return None
-    if (
-        point not in (sp.oo, -sp.oo)
-        and not (x.is_positive is True and point == 0)
-        and domain is sp.S.true
-    ):
-        left = bounded_limit(
-            sp.simplify(transformed), x, point, direction="-", allow_general=True
-        )
+    if two_sided:
+        left = bounded_limit(transformed, x, point, direction="-", allow_general=True)
         if left is None or sp.simplify(left - value) != 0:
             return None
     return _answer(

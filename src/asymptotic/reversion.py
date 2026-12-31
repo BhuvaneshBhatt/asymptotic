@@ -85,8 +85,15 @@ def _lift_inverse_branch(
     u = sp.sympify(root)
     emitted = 1
     k = 1
+    solved = None
 
     while emitted < terms and k <= 256:
+        # For a terminating inverse there is no next nonzero coefficient.
+        # Check after a coefficient change to avoid scanning the entire depth.
+        if k == 1 or solved is not None:
+            residual = local_f.xreplace({x: t**q * u}) - t**p
+            if residual.is_zero is True:
+                break
         a_k = sp.Dummy(f"a{k}")
         trial = t**q * (u + a_k * t**k)
         # We only need enough local terms to identify the first coefficient
@@ -137,32 +144,43 @@ def series_reversion(
     recursively. Exact zero decisions are delegated to ``AsymptoticContext``.
     """
 
+    from ._series_germ import specialize_germ_parameters
+
     assumptions = normalize_assumptions(assumptions)
-    expr = sp.refine(sp.sympify(expr), assumptions)
+    expr, point, assumptions = specialize_germ_parameters(
+        sp.sympify(expr), variable, sp.sympify(point), assumptions
+    )
+    expr = sp.refine(expr, assumptions)
     y = inverse_variable or sp.Symbol("y", positive=True)
-    ctx = context_for(variable, point, context)
+    if assumptions is sp.false:
+        raise ValueError("reversion assumptions must admit an approach")
+    ctx = (
+        AsymptoticContext(variable, point, assumptions=assumptions)
+        if context is None
+        else context_for(variable, point, context)
+    )
     branch_decisions = nested_branch_safety_decisions(expr, variable, point)
     if point != 0:
         u = sp.Dummy("u")
         base = sp.simplify(expr.subs(variable, point))
         local = sp.expand(expr.xreplace({variable: point + u}) - base)
+        z = sp.Dummy("shifted_output", positive=True)
         shifted = series_reversion(
             local,
             u,
-            y,
+            z,
             point=0,
             terms=terms,
             branch=branch,
-            context=AsymptoticContext(u, point=0),
+            context=AsymptoticContext(u, point=0, assumptions=assumptions),
+            assumptions=assumptions,
         )
         seq = (shifted,) if isinstance(shifted, ReversionBranch) else shifted
         out = []
         for item in seq:
-            terms2 = tuple(
-                PuiseuxTerm(t.exponent, t.coefficient) for t in item.series.terms
-            )
+            terms2 = (PuiseuxTerm(sp.S.Zero, point), *item.series.terms)
             series = PuiseuxSeries(
-                point + item.series.expr,
+                point + item.series.truncate().subs(z, y - base),
                 y,
                 base,
                 terms2,
@@ -215,7 +233,7 @@ def series_reversion(
         )
         pterms = _extract_terms(formal, y)[:terms]
         ram = reduce(_lcm, (int(t.exponent.q) for t in pterms), 1)
-        ps = PuiseuxSeries(sp.expand(formal + point), y, f0, pterms, ram, choice)
+        ps = PuiseuxSeries(formal.subs(y, y - f0), y, f0, pterms, ram, choice)
         result.append(
             ReversionBranch(
                 expr,
@@ -249,10 +267,11 @@ def inverse(
 ) -> ReversionBranch | tuple[ReversionBranch, ...]:
     """Asymptotically invert ``y=f(x)`` at a finite point or infinity.
 
-    Infinite inversion is reduced exactly to local reversion by reciprocal
-    coordinates. If ``f(x)->oo`` we revert ``1/f(1/u)`` against ``z=1/y``;
-    if ``f(x)->0`` we revert ``f(1/u)`` against ``y``. The returned expression
-    is mapped back to the original inverse variable.
+    A real source tail uses the positive reciprocal distance to the source.
+    A directed infinite output uses its reciprocal magnitude. A vanishing
+    output uses its magnitude. Only inverse branches with positive source
+    distance are admissible, and the final series uses the signed output
+    variable. An unresolved output side or source branch is declined.
     """
 
     if variable is None:
@@ -267,10 +286,27 @@ def inverse(
     y = inverse_variable or sp.Symbol("y", positive=True)
     if point not in (sp.oo, -sp.oo):
         return series_reversion(
-            expr, variable, y, point=point, terms=terms, branch=branch, context=context
+            expr,
+            variable,
+            y,
+            point=point,
+            terms=terms,
+            branch=branch,
+            context=context,
+            assumptions=assumptions,
         )
 
-    ctx = context_for(variable, point, context)
+    from ._series_germ import specialize_germ_parameters
+
+    assumptions = normalize_assumptions(assumptions)
+    expr, point, assumptions = specialize_germ_parameters(
+        sp.sympify(expr), variable, sp.sympify(point), assumptions
+    )
+    ctx = (
+        AsymptoticContext(variable, point, assumptions=assumptions)
+        if context is None
+        else context_for(variable, point, context)
+    )
     lim = ctx.limit(expr)
     # Exponential-height inverses are not Puiseux after reciprocal
     # localization. Route them through the Chapter-7 log-height reduction and
@@ -291,81 +327,78 @@ def inverse(
     sign = 1 if point is sp.oo else -1
     transformed = sp.simplify(expr.xreplace({variable: sign / u}))
 
-    if lim in (sp.oo, -sp.oo):
-        z = sp.Dummy("z", positive=True)
-        local = sp.simplify(1 / transformed)
-        rev = series_reversion(
-            local,
-            u,
-            z,
-            terms=terms,
-            branch=branch,
-            context=AsymptoticContext(u, point=0),
+    if lim not in (sp.oo, -sp.oo, 0):
+        raise NotImplementedError(
+            "inverse asymptotics requires f to tend to 0 or directed infinity"
         )
-        seq = (rev,) if isinstance(rev, ReversionBranch) else rev
-        out = []
-        for item in seq:
-            inv_u = sp.expand(sign / item.series.truncate())
-            mapped = sp.series(inv_u.xreplace({z: 1 / y}), y, sp.oo, terms).removeO()
-            pterms = tuple(
-                sorted(
-                    _extract_terms(mapped, y), key=lambda t: t.exponent, reverse=True
-                )
-            )
-            ram = reduce(_lcm, (int(t.exponent.q) for t in pterms), 1)
-            ps = PuiseuxSeries(mapped, y, sp.oo, pterms, ram, item.choice)
-            out.append(
-                ReversionBranch(
-                    expr,
-                    variable,
-                    y,
-                    point,
-                    lim,
-                    item.leading_exponent,
-                    item.leading_coefficient,
-                    ps,
-                    item.choice,
-                    item.branch_decisions,
-                )
-            )
-        return out[0] if branch is not None else tuple(out)
-
-    if lim == 0:
-        rev = series_reversion(
-            transformed,
-            u,
-            y,
-            terms=terms,
-            branch=branch,
-            context=AsymptoticContext(u, point=0),
+    at_infinity = lim != 0
+    output_sign = ctx.eventual_sign(expr) if lim == 0 else int(sp.sign(lim))
+    if output_sign not in (-1, 1):
+        raise NotImplementedError(
+            "the inverse output must approach on a directed real side"
         )
-        seq = (rev,) if isinstance(rev, ReversionBranch) else rev
-        out = []
-        for item in seq:
-            mapped = sp.expand(sign / item.series.truncate())
-            pterms = tuple(
-                sorted(
-                    _extract_terms(mapped, y), key=lambda t: t.exponent, reverse=True
-                )
-            )
-            ram = reduce(_lcm, (int(t.exponent.q) for t in pterms), 1)
-            ps = PuiseuxSeries(mapped, y, sp.S.Zero, pterms, ram, item.choice)
-            out.append(
-                ReversionBranch(
-                    expr,
-                    variable,
-                    y,
-                    point,
-                    lim,
-                    -item.leading_exponent,
-                    item.leading_coefficient,
-                    ps,
-                    item.choice,
-                    item.branch_decisions,
-                )
-            )
-        return out[0] if branch is not None else tuple(out)
+    if inverse_variable is None and output_sign == -1:
+        y = sp.Symbol("y", negative=True)
 
-    raise NotImplementedError(
-        "inverse asymptotics requires f to tend to 0 or directed infinity"
+    z = sp.Dummy("positive_output_coordinate", positive=True)
+    local = sp.simplify(
+        output_sign / transformed if at_infinity else output_sign * transformed
     )
+    candidates = series_reversion(
+        local,
+        u,
+        z,
+        terms=terms,
+        assumptions=assumptions,
+        context=AsymptoticContext(u, point=0, assumptions=assumptions),
+    )
+    # u is the positive reciprocal distance to the chosen source tail.
+    selected = tuple(
+        item for item in candidates if ctx.eventual_sign(item.leading_coefficient) == 1
+    )
+    if not selected:
+        raise NotImplementedError("no positive reciprocal inverse branch was certified")
+    if branch is not None:
+        if branch < 0 or branch >= len(selected):
+            raise IndexError("reversion branch index out of range")
+        selected = (selected[branch],)
+
+    magnitude = sp.Dummy("inverse_output_magnitude", positive=True)
+    output_point = sp.oo if at_infinity else sp.S.Zero
+    chart = 1 / magnitude if at_infinity else magnitude
+    out = []
+    for item in selected:
+        tail = sp.series(
+            sign / item.truncate().subs(z, chart), magnitude, output_point, terms
+        ).removeO()
+        mapped = tail.subs(magnitude, output_sign * y)
+        formatted = _extract_terms(tail, magnitude)
+        # On y<0, principal y**r = exp(i*pi*r)*(-y)**r.
+        if output_sign == -1:
+            formatted = tuple(
+                PuiseuxTerm(
+                    term.exponent,
+                    sp.simplify(
+                        term.coefficient * sp.exp(-sp.I * sp.pi * term.exponent)
+                    ),
+                )
+                for term in formatted
+            )
+        pterms = formatted[::-1] if at_infinity else formatted
+        ram = reduce(_lcm, (int(term.exponent.q) for term in pterms), 1)
+        series = PuiseuxSeries(mapped, y, lim, pterms, ram, item.choice)
+        out.append(
+            ReversionBranch(
+                expr,
+                variable,
+                y,
+                point,
+                lim,
+                pterms[0].exponent,
+                pterms[0].coefficient,
+                series,
+                item.choice,
+                item.branch_decisions,
+            )
+        )
+    return out[0] if branch is not None else tuple(out)

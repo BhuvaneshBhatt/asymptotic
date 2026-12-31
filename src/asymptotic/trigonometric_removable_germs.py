@@ -35,6 +35,29 @@ def trigonometric_removable_certificate(expr, variables, target, domain, assumpt
         )
     ):
         return None
+    original_expr = expr
+    signs = {}
+    original_factors = expr.as_powers_dict()
+    for atom in expr.atoms(sp.csc):
+        if original_factors.get(atom, sp.S.Zero).is_positive is not True:
+            continue
+        argument = atom.args[0]
+        even, remaining = [], []
+        for factor in sp.Mul.make_args(argument):
+            if (
+                factor.is_Pow
+                and factor.exp.is_even is True
+                and factor.base.is_real is True
+            ):
+                even.append(factor)
+            else:
+                remaining.append(factor)
+        if even and expr.has(sp.sign(argument)):
+            # On the csc domain every factor of its argument is nonzero.
+            # The even powers are therefore strictly positive there.
+            signs[sp.sign(argument)] = sp.sign(sp.Mul(*remaining))
+    if signs:
+        expr = expr.xreplace(signs)
     replacements = {}
     for denominator in expr.atoms(sp.Add):
         tangents = list(denominator.atoms(sp.tan))
@@ -53,6 +76,7 @@ def trigonometric_removable_certificate(expr, variables, target, domain, assumpt
     )
     kernels = []
     if value is None:
+        factors = expr.as_powers_dict()
         for atom in sorted(
             expr.atoms(sp.sin, sp.cos, sp.cot, sp.csc), key=sp.default_sort_key
         ):
@@ -62,6 +86,12 @@ def trigonometric_removable_certificate(expr, variables, target, domain, assumpt
                 or _regular_composition(inner, variables, target) != 0
             ):
                 continue
+            if (
+                atom.func is sp.sin
+                and factors.get(inner, sp.S.Zero).is_negative is True
+                and factors.get(atom, sp.S.Zero).is_positive is True
+            ):
+                kernels.append((inner, atom / inner, sp.S.One))
             if expr.has(sp.csc(inner)):
                 if expr.has(sp.cot(inner)):
                     kernels.append(
@@ -76,6 +106,27 @@ def trigonometric_removable_certificate(expr, variables, target, domain, assumpt
                 kernels.append(
                     (inner, (1 - sp.cos(inner)) / inner**2, sp.Rational(1, 2))
                 )
+            if atom.func is sp.sin:
+                for radical in expr.atoms(sp.Pow):
+                    if radical.exp != sp.S.Half:
+                        continue
+                    sign = sp.expand(radical.base - 1).coeff(inner)
+                    if sign not in (-1, 1):
+                        difference = sp.expand(radical.base - 1)
+                        sign = (
+                            1
+                            if difference == inner
+                            else -1
+                            if difference == -inner
+                            else 0
+                        )
+                    if (
+                        sign in (-1, 1)
+                        and sp.expand(radical.base - 1 - sign * inner) == 0
+                    ):
+                        kernels.append(
+                            (inner, (radical - 1) / atom, sp.Rational(sign, 2))
+                        )
         for inner, kernel, extension in kernels:
             # Cancellation is bounded by the small admitted expression. A
             # residual scalar kernel is rejected by continuity and norm checks.
@@ -91,9 +142,9 @@ def trigonometric_removable_certificate(expr, variables, target, domain, assumpt
                 break
     if value is None or value.is_finite is not True:
         return None
-    guards = [p.base for p in expr.atoms(sp.Pow) if p.exp.is_negative is True]
-    guards.extend(sp.sin(a.args[0]) for a in expr.atoms(sp.cot, sp.csc))
-    guards.extend(sp.cos(a.args[0]) for a in expr.atoms(sp.tan, sp.sec))
+    guards = [p.base for p in original_expr.atoms(sp.Pow) if p.exp.is_negative is True]
+    guards.extend(sp.sin(a.args[0]) for a in original_expr.atoms(sp.cot, sp.csc))
+    guards.extend(sp.cos(a.args[0]) for a in original_expr.atoms(sp.tan, sp.sec))
     t = sp.Dummy("trig_ray_parameter", positive=True)
     chosen = None
     for multipliers in ((1,) * len(variables), tuple(range(1, len(variables) + 1))):

@@ -63,6 +63,24 @@ def evaluate_reference_case(row, namespace, record):
         row.get("assumptions", "True"), namespace
     )
     expected = None
+    if row.get("expected_kind") == "inert":
+        target = parse_reference(row["expected"], namespace)
+        fixed_hold = (
+            expression.func.__name__ == "Hold"
+            and len(expression.args) == 1
+            and not expression.free_symbols
+            and expression.args[0].is_finite is True
+        )
+        record.update(
+            classification="pass"
+            if fixed_hold and expression == target
+            else "solver_wrong_result",
+            detail="inert constant payload comparison",
+            actual=str(expression),
+            executed=True,
+            review_required=not (fixed_hold and expression == target),
+        )
+        return
     if row.get("expected_kind") == "value":
         expected = parse_reference(row["expected"], namespace)
         expected, condition = conditional_reference(expected)
@@ -89,6 +107,7 @@ def evaluate_reference_case(row, namespace, record):
         raise ValueError("approach variable cannot be substituted")
     if substitutions:
         expression = expression.subs(substitutions)
+        point = point.subs(substitutions)
         assumptions = assumptions.subs(substitutions)
     if (
         not row.get("ray")
@@ -135,6 +154,8 @@ def evaluate_reference_case(row, namespace, record):
                     parse_reference(target["low"], namespace),
                     parse_reference(target["high"], namespace),
                 )
+            elif target["type"] == "real_line":
+                expected_set = sp.S.Reals
             else:
                 raise ValueError("unsupported cluster comparison schema")
             equal = result.cluster_set == expected_set
@@ -189,7 +210,28 @@ def evaluate_reference_case(row, namespace, record):
             record["evidence"] = ["parameter_strata_reference_contract"] + [
                 e.method for cell in result.strata for e in cell.result.evidence
             ]
-        if not status:
+        if row.get("expected_kind") == "empty_domain":
+            if {
+                "empty_even_root_tail",
+                "empty_fixed_parameter_domain",
+                "empty_approach_contract",
+                "empty_binomial_pole_slice",
+            } & set(record["evidence"]):
+                record.update(
+                    classification="pass", detail="certified absence of approach points"
+                )
+            elif status == "unknown":
+                record.update(
+                    classification="unsupported_capability",
+                    detail="empty approach unproved",
+                )
+            else:
+                record.update(
+                    classification="solver_wrong_result",
+                    detail="unexpected outcome on an empty approach",
+                    review_required=True,
+                )
+        elif not status:
             record.update(
                 classification="unsupported_capability",
                 detail="parameter-stratified/non-scalar result",
@@ -267,16 +309,16 @@ def worker(index, budget):
         budget_expired[0] = True
         raise BudgetExceeded()
 
-    signal.signal(signal.SIGALRM, alarm)
-    signal.setitimer(signal.ITIMER_REAL, budget)
     from asymptotic.reference_normalization import (
         scalar_reference_namespace,
     )
 
     namespace = scalar_reference_namespace()
-    # Retain the corpus parser vocabulary. Unknown source-language heads must
-    # remain explicit capability gaps rather than acquire invented semantics.
+    # The outer worker deadline covers imports. The solver budget starts
+    # after loading the symbolic stack, so startup contention cannot trigger it.
+    previous_handler = signal.signal(signal.SIGALRM, alarm)
     try:
+        signal.setitimer(signal.ITIMER_REAL, budget)
         if row.get("expected_kind") == "stratified" or row.get("applications"):
             outcomes = []
             record["strata"] = outcomes
@@ -299,12 +341,17 @@ def worker(index, budget):
                     child.get("executed", False) for child in outcomes
                 )
             classes = [item["classification"] for item in outcomes]
-            category = (
-                "solver_wrong_result"
-                if "solver_wrong_result" in classes
-                else "unsupported_capability"
-                if "unsupported_capability" in classes
-                else "pass"
+            category = next(
+                (
+                    category
+                    for category in (
+                        "solver_wrong_result",
+                        "bad_reference_or_missing_assumptions",
+                        "unsupported_capability",
+                    )
+                    if category in classes
+                ),
+                "pass",
             )
             record.update(
                 classification=category,
@@ -313,7 +360,7 @@ def worker(index, budget):
                 actual="source-mapped results"
                 if field == "applications"
                 else "parameter-stratified results",
-                review_required=category == "solver_wrong_result",
+                review_required=category != "pass",
                 detail="all reconstructed applications share the row budget; sub-results retained"
                 if field == "applications"
                 else "all parameter strata share the row budget; sub-results retained",
@@ -346,6 +393,7 @@ def worker(index, budget):
         )
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
     record["soft_budget_fired"] = budget_expired[0]
     if budget_expired[0]:
         record["classification_before_budget_check"] = record.get("classification")

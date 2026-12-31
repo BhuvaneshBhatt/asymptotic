@@ -10,6 +10,7 @@ from math import gcd
 import sympy as sp
 
 from ._power_simplify import analytic_powsimp
+from ._semialg_backend import call_semialg
 from ._symbolic_policy import bounded_ask
 from .angular_extrema import _angular_squared_extremum, _certified_extremum
 from .blowup_geometry import CoverageCertificate
@@ -623,7 +624,7 @@ def _semialgebraic_sector_cover(dimension):
     try:
         from semialg import implies
 
-        result = implies(sphere, cover, angular, return_result=True)
+        result = call_semialg(implies, sphere, cover, angular, return_result=True)
         return bool(getattr(result, "valid", result))
     except (
         ImportError,
@@ -721,7 +722,8 @@ def multivariate_atlas(
                     *((v - a) ** 2 for v, a in zip(variables, target, strict=True))
                 )
                 approach = sp.And(domain, sp.Gt(distance2, 0))
-                closure = point_in_closure(
+                closure = call_semialg(
+                    point_in_closure,
                     approach,
                     dict(zip(variables, target, strict=True)),
                     variables,

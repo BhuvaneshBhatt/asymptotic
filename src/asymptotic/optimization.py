@@ -8,6 +8,7 @@ from typing import Literal
 import sympy as sp
 from funcprops import normalize_assumptions
 
+from ._polynomial_bounds import bounded_expansion_width
 from ._symbolic_policy import bounded_ask, bounded_limit
 from .context import AsymptoticContext
 from .solve import solve
@@ -32,17 +33,22 @@ class OptimizationCertificate:
     def replay(self) -> bool | None:
         if not self.stationary_complete or not self.globally_covered:
             return False
-        context = AsymptoticContext(self.parameter, point=self.point)
+        context = AsymptoticContext(
+            self.parameter, point=self.point, assumptions=self.assumptions
+        )
+        boundaries = dict(
+            _interval_boundary_limits(self.objective, self.variable, self.domain)
+        )
+        if not any(value == self.best_value for _, value, _ in self.candidates):
+            return False
         for location, value, attained in self.candidates:
-            if attained:
-                actual = _truncate(
-                    self.objective.subs(self.variable, location),
-                    self.parameter,
-                    self.point,
-                    6,
-                )
-                if sp.simplify(actual - value) != 0:
-                    return False
+            actual = (
+                self.objective.subs(self.variable, location)
+                if attained
+                else boundaries.get(location)
+            )
+            if actual is None or (actual != value and sp.simplify(actual - value) != 0):
+                return False
             comparison = _eventual_compare(
                 value, self.best_value, context=context, sense=self.sense
             )
@@ -74,18 +80,6 @@ class OptimizationResult:
     @property
     def certified(self) -> bool:
         return self.status in {"EXACT", "CERTIFIED"}
-
-
-def _truncate(
-    expr: sp.Expr, parameter: sp.Symbol, point: sp.Expr, terms: int
-) -> sp.Expr:
-    expr = sp.sympify(expr)
-    if parameter not in expr.free_symbols:
-        return expr
-    try:
-        return sp.series(expr, parameter, point, terms).removeO()
-    except (ValueError, TypeError, NotImplementedError):
-        return expr
 
 
 def _domain_contains(
@@ -131,6 +125,8 @@ def _interval_boundary_limits(
     if not isinstance(domain, sp.Interval):
         return ()
     boundaries: list[tuple[sp.Expr, sp.Expr]] = []
+    coordinate = sp.Dummy("optimization_boundary", real=True)
+    expression = objective.xreplace({variable: coordinate})
     candidates = (
         (domain.start, "+", domain.left_open or domain.start is -sp.oo),
         (domain.end, "-", domain.right_open or domain.end is sp.oo),
@@ -139,7 +135,7 @@ def _interval_boundary_limits(
         if not needed:
             continue
         value = bounded_limit(
-            objective, variable, boundary, direction=direction, allow_general=True
+            expression, coordinate, boundary, direction=direction, allow_general=True
         )
         if value is None:
             continue
@@ -157,6 +153,8 @@ def _eventual_compare(
     sense: Literal["min", "max"],
 ) -> int | None:
     """Return -1/0/1 when left is eventually worse/equal/better than right."""
+    if left == right:
+        return 0
     sign = context.eventual_sign(sp.simplify(left - right))
     if sign is None:
         return None
@@ -264,6 +262,33 @@ def _global_curvature_decision(
     return None
 
 
+def _regular_objective(objective, variable, domain):
+    """Check the continuity and interior differentiability used by coverage."""
+    from sympy.calculus.util import continuous_domain
+
+    coordinate = sp.Dummy("optimization_real_coordinate", real=True)
+    expression = objective.xreplace({variable: coordinate})
+    if expression.is_polynomial(coordinate):
+        return expression.is_real is True
+    if expression.has(sp.I) and expression.is_real is not True:
+        return False
+    if (
+        sp.count_ops(expression) > 50
+        or bounded_expansion_width(expression, 1024) > 1024
+    ):
+        return False
+    full = domain if isinstance(domain, sp.Interval) else sp.S.Reals
+    interior = sp.Interval.open(full.start, full.end)
+    try:
+        return (
+            continuous_domain(expression, coordinate, full) == full
+            and continuous_domain(expression.diff(coordinate), coordinate, interior)
+            == interior
+        )
+    except (NotImplementedError, ValueError, TypeError, sp.PolynomialError):
+        return False
+
+
 def _optimize(
     objective: sp.Expr,
     variable: sp.Symbol,
@@ -287,7 +312,9 @@ def _optimize(
         raise ValueError("optimization variable and asymptotic parameter must differ")
     assumptions = normalize_assumptions(assumptions)
     domain = sp.sympify(domain)
-    ctx = AsymptoticContext(parameter, point=point)
+    if assumptions is sp.false:
+        raise ValueError("optimization assumptions must admit a parameter value")
+    ctx = AsymptoticContext(parameter, point=point, assumptions=assumptions)
 
     stationary_candidates, stationary_complete = _candidate_stationary_points(
         objective,
@@ -309,17 +336,15 @@ def _optimize(
 
     evaluated: list[tuple[sp.Expr, sp.Expr, str, object | None, bool]] = []
     for location, method, certificate, attained in raw_candidates:
-        value = _truncate(objective.subs(variable, location), parameter, point, terms)
+        value = objective.subs(variable, location)
         if value.has(sp.nan, sp.zoo):
             continue
         evaluated.append((location, value, method, certificate, attained))
-    for boundary, boundary_value in _interval_boundary_limits(
-        objective, variable, domain
-    ):
-        value = _truncate(boundary_value, parameter, point, terms)
-        if value.has(sp.nan, sp.zoo):
-            continue
-        evaluated.append((boundary, value, "open-boundary-limit", None, False))
+    boundary_limits = _interval_boundary_limits(objective, variable, domain)
+    evaluated.extend(
+        (boundary, value, "open-boundary-limit", None, False)
+        for boundary, value in boundary_limits
+    )
 
     if not evaluated:
         return OptimizationResult(
@@ -353,7 +378,17 @@ def _optimize(
         }
         for item in evaluated
     )
-    globally_covered = isinstance(domain, sp.Interval) or curvature is True
+    interval = isinstance(domain, sp.Interval)
+    boundaries_complete = not interval or len(boundary_limits) == sum(
+        (bool(domain.left_open), bool(domain.right_open))
+    )
+    globally_covered = (
+        (interval or curvature is True)
+        and boundaries_complete
+        and len(evaluated) == len(raw_candidates) + len(boundary_limits)
+        and all(candidate[1].is_extended_real is True for candidate in evaluated)
+        and _regular_objective(objective, variable, domain)
+    )
     status = (
         "CERTIFIED"
         if not undecided and all_stationary_found and globally_covered
@@ -385,6 +420,7 @@ def _optimize(
         sense,
         status,
         method,
+        conditions=() if assumptions is sp.true else sp.And.make_args(assumptions),
         certificate=certificate,
         approached_boundaries=approached_boundaries,
     )

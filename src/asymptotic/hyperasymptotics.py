@@ -181,7 +181,7 @@ def stokes_transition(
     )
     exact = stokes_multiplier(scale, n)
     smoothing = None
-    if geometry.hypotheses_verified and geometry.boundary_variable is not None:
+    if geometry.hypotheses_verified and geometry.stokes:
         smoothing = sp.Rational(1, 2) * sp.erfc(
             -scale.orientation * geometry.boundary_variable / sp.sqrt(2)
         )

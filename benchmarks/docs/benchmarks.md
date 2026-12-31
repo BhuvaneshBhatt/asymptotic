@@ -17,7 +17,7 @@ pytest benchmarks/benchmark_*.py --benchmark-only
 
 `benchmark_scaling.py` varies mathematical complexity (term count) rather than merely textual expression size. New scaling dimensions should be added when an algorithm has a meaningful degree, parameter-count, support-size, nesting-depth, multiplicity, or correction-depth parameter.
 
-For an exact structural example, finite transseries multiplication forms `n*m` raw retained-term pairs before collection, so its candidate-generation stage is `Theta(n*m)` and `Theta(n^2)` for equal-size inputs. See [Computational complexity](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/computational-complexity.md) and the executable `examples/computational_complexity.py`.
+For an exact structural example, finite transseries multiplication forms `n*m` raw retained-term pairs before collection, so its candidate-generation stage is `Theta(n*m)` and `Theta(n^2)` for equal-size inputs. See [Computational complexity](computational-complexity.md) and the executable `python -m examples.expert.computational_complexity`.
 
 ## Stateful mixed workload
 

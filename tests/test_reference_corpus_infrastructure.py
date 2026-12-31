@@ -2,6 +2,7 @@ import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -92,18 +93,22 @@ def test_fresh_run_replaces_prior_records(tmp_path):
     cases = json.loads(module.CORPUS.read_text())
     out = tmp_path / "shard.jsonl"
     module.append_atomic(out, {"index": 1, "id": "stale", "outcome": "WRONG"})
-    module.run(
-        SimpleNamespace(
-            output=str(out),
-            resume=False,
-            shard=1,
-            shards=len(cases),
-            timeout=5,
-            hard_grace=2,
-            pythonpath=[],
+    with patch.object(
+        module, "run_case", return_value={"index": 1, "outcome": "PASS"}
+    ) as worker:
+        module.run(
+            SimpleNamespace(
+                output=str(out),
+                resume=False,
+                shard=1,
+                shards=len(cases),
+                timeout=5,
+                hard_grace=2,
+                pythonpath=[],
+            )
         )
-    )
     rows = module.load_jsonl(out)
+    worker.assert_called_once_with(1, 5, 2, [])
     assert len(rows) == 1
     assert rows[0]["index"] == rows[0]["shard"] == 1
     assert rows[0]["id"] == cases[1]["id"]

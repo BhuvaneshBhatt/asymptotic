@@ -182,7 +182,6 @@ def zeta_finite_pole_certificate(expr, x, point, assumptions, domain=sp.S.true):
         return None
     replacements = {}
     errors = []
-    clauses = sp.And.make_args(assumptions)
     for atom in expr.atoms(sp.zeta):
         s = atom.args[0]
         q = atom.args[1] if len(atom.args) == 2 else sp.S.One
@@ -194,7 +193,7 @@ def zeta_finite_pole_certificate(expr, x, point, assumptions, domain=sp.S.true):
             or q.has(x)
         ):
             return None
-        if not (q.is_positive is True or sp.Gt(sp.re(q), 0) in clauses):
+        if not hurwitz_parameter_regular(q, assumptions):
             return None
         error = sp.Dummy("zeta_analytic_error")
         replacements[atom] = 1 / delta - sp.polygamma(0, q) + error
@@ -222,7 +221,23 @@ def zeta_finite_pole_certificate(expr, x, point, assumptions, domain=sp.S.true):
     return answer(
         value,
         "zeta_finite_laurent_remainder",
-        "For fixed Re(q)>0, zeta(1+delta,q)=1/delta-psi(q)+O(delta); every coefficient multiplying its analytic remainder times delta tends to zero. Unknown q pole/branch strata are declined.",
+        "For fixed q outside the nonpositive integers, the finite-shift identity reduces Hurwitz zeta to a parameter in the right half-plane. Shifting the Laurent expansion and using the digamma recurrence gives zeta(1+delta,q)=1/delta-psi(q)+O(delta). Every multiplied remainder vanishes.",
+    )
+
+
+def hurwitz_parameter_regular(q, assumptions):
+    """Admit the natural fixed-parameter domain of the Laurent germ at s=1."""
+    clauses = sp.And.make_args(assumptions)
+    excluded = sp.Q.integer(q) & sp.Q.nonpositive(q)
+    return (
+        q.is_positive is True
+        or sp.Gt(sp.re(q), 0) in clauses
+        or ~excluded in clauses
+        or (
+            q.is_number
+            and q.is_finite is True
+            and (q.is_integer is False or q.is_nonpositive is False)
+        )
     )
 
 

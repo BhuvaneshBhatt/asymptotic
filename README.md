@@ -8,7 +8,7 @@
 python -m pip install asymptotic
 ```
 
-The package requires Python 3.11 or later and SymPy 1.14 or later. The required `semialg` dependency installs python-flint 0.9.0 or later. The `flint` extra also declares this backend explicitly. The `ode` extra supplies the differential-equation integration.
+The package requires Python 3.11 or later and SymPy 1.14 or later. The required `semialg` dependency installs python-flint 0.9.0 or later. The `flint` extra also declares this backend explicitly. The `ode` extra supplies differential-equation integration.
 
 ## Start with a limit
 
@@ -95,7 +95,9 @@ See [order-targeted multiseries](https://github.com/BhuvaneshBhatt/asymptotic/bl
 | Which perturbation method fits my equation? | `regular_perturbation`, `lindstedt_poincare` | Regime, residual order and solvability |
 | What is a probability or integral's asymptotic behavior? | `probability`, `expectation`, `mellin` | Domain, saddle geometry and error |
 
-The root namespace has 66 primary entry points, including result types. The [API guide](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/api.md) distinguishes between common and specialized/expert-level theorem/ geometry functions.
+The root namespace has 71 primary entry points (including result types). The [API guide](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/api.md) distinguishes between common and specialized/expert-level theorem/ geometry functions.
+
+Use `EvaluationBudget` with `limit` or `analyze` to inspect proof stages and bound one calculation. The package also provides `finite_part`, `residue`, `coefficient_asymptotic`, and specialist uniform saddle and endpoint expansions. See the [coefficient and transition guide](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/local-and-uniform-expansions.md).
 
 ## Understand the answer
 
@@ -112,11 +114,11 @@ Formal expansions and certified asymptotic expansions are distinct. Read the att
 | Area | Representative support | Important boundary |
 |---|---|---|
 | Univariate asymptotics | powers, logs, exponentials, finite log-exp scales, generalized series | not a complete decision procedure for every nested or oscillatory germ |
-| Simultaneous multivariate limits | exact composition, cylindrical reduction, radial order, weighted bounds, Newton/projective geometry, semialgebraic angular images, oscillatory clusters | difficult high-dimensional images or unresolved symbolic parameters can remain `UNKNOWN` |
+| Simultanoeus multivariate limits | exact composition, cylindrical reduction, radial order, weighted bounds, Newton/projective geometry, semialgebraic angular images, oscillatory clusters | difficult high-dimensional images or unresolved symbolic parameters can remain `UNKNOWN` |
 | Expansions | multiseries, nested forms, Puiseux branches, transseries | branch-sensitive complex continuation is partial |
 | Implicit problems | simple roots, Newton-Puiseux/scaling handoff, parameter strata | general resolution of higher-dimensional singularities is outside scope |
 | Sums and recurrences | exact routes, Euler-Maclaurin, Mellin/Poisson routes, recurrence asymptotics | difficult resonance and deeper ramification remain partial |
-| ODE/perturbation | structured `PerturbationProblem`, explainable method recommendation, regular/Lindstedt/multiple-scale/matched methods, symbolic residual validation, numerical convergence diagnostics | automatic method selection declines ambiguous oscillator cases; general nonlinear/global connection problems are not solved |
+| ODE/perturbation | structured `PerturbationProblem`, explainable method recommendation, regular/Lindstedt/multiple-scale/matched methods, symbolic residual validation, numerical convergence diagnostics | automatic method selection declines ambiguous oscillator cases; general nonlinear/global connection problems not solved |
 | Probability/Laplace | exact reductions, selected lattice methods, multivariate Laplace geometry | curved constraints and general degenerate saddles are partial |
 | Certification | explicit status, evidence, replayable remainder certificates | a formal construction is not automatically a certified asymptotic statement |
 
@@ -178,8 +180,6 @@ pytest -m "not reference_corpus"
 ```
 
 Correctness, proof boundaries and performance tested separately. See [testing guide](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/testing.md) and [documentation guide](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/documentation.md).
-
-Maintainers can follow the [release guide](https://github.com/BhuvaneshBhatt/asymptotic/blob/main/docs/releasing.md) for artifact checks and publishing gates.
 
 ## License
 

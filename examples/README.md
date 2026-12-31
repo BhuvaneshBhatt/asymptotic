@@ -14,3 +14,5 @@ These scripts explain mathematical workflows and check their results. Run them f
 | [perturbation_problem.py](perturbation_problem.py) | How are a perturbation regime and residual validated? | Core package; ODE integration for differential-equation workflows |
 
 Specialist examples are in [expert](expert). Read the [capability matrix](../docs/capabilities.md) before extrapolating a demonstration to other orders, sectors or parameter ranges.
+
+Run [coefficients and transitions](coefficients_and_transitions.py) for budgeted evaluation, finite parts, residues, generating functions, and uniform saddle profiles.

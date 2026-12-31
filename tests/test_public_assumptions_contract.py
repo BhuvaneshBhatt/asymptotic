@@ -12,6 +12,7 @@ from asymptotic.relations import less
 from asymptotic.transseries import transseries_from_expression
 
 _PURE_OR_CARRIED_CONTEXT = {
+    "analyze",  # Forwards assumptions to the operation supplied by the caller.
     "as_element",
     "hyperasymptotic_series",
     "leading_term",

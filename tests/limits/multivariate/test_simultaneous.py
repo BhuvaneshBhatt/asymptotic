@@ -159,9 +159,7 @@ def test_ml2_restricted_domain_checks_approach_closure_before_proof():
     from unittest.mock import patch
 
     with patch.dict(sys.modules, {"semialg": fake}):
-        r = limit(
-            x + y, (x, y), (0, 0), domain=sp.And(x > 1, y > 1), return_result=True
-        )
+        r = limit(x + y, (x, y), (0, 0), domain=x**2 + y**2 > 1, return_result=True)
     assert r.status is LimitStatus.UNKNOWN
     assert r.evidence[-1].method == "semialgebraic_approach_closure"
 
@@ -191,10 +189,8 @@ def test_accumbounds_is_not_a_scalar_candidate():
 
 def test_ml4_local_cad_closure_certifies_weighted_rational_limit():
     x, y = sp.symbols("x y", real=True)
-    # Total-degree leading-form certification is insufficient because the
-    # denominator's leading form x**2 vanishes on the unit sphere.  Local CAD
-    # closure nevertheless proves that every positive-error bad set stays
-    # away from the origin.
+    # The denominator's leading form vanishes on the unit sphere. If CAD
+    # declines the boundary incidence, the positive-sum bound proves the limit.
     e = x**2 * y / (x**2 + y**4)
     from asymptotic._limit_certificates import _rational_local_closure_certificate
 
@@ -204,7 +200,11 @@ def test_ml4_local_cad_closure_certifies_weighted_rational_limit():
     assert certificate is not None
     verdict, evidence = certificate
     assert verdict is True
-    assert evidence.method == "rational_local_cad_closure"
+    assert evidence.method in {"rational_local_cad_closure", "positive_sum_bound"}
+    assert evidence.value == 0
+    result = limit(e, (x, y), (0, 0), return_result=True)
+    assert result.status is LimitStatus.PROVED
+    assert result.value == 0
 
 
 def test_ml5_algebraic_graph_local_radical_limit():

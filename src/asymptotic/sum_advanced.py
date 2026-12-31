@@ -368,7 +368,14 @@ def linear_exponential_sum(
     count = sp.simplify(upper - lower + 1)
     if ratio == 1:
         return analytic_powsimp(first * count)
-    return analytic_powsimp(first * (1 - ratio**count) / (1 - ratio))
+    if count.is_Integer and 0 <= count <= 32:
+        # The finite geometric polynomial includes all resonances and can
+        # enter ordinary Taylor series without a Piecewise branch.
+        return analytic_powsimp(first * sp.Add(*(ratio**k for k in range(int(count)))))
+    geometric = analytic_powsimp(first * (1 - ratio**count) / (1 - ratio))
+    if (ratio - 1).is_zero is False:
+        return geometric
+    return sp.Piecewise((first * count, sp.Eq(ratio, 1)), (geometric, True))
 
 
 def separable_multisum(

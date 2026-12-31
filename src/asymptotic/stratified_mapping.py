@@ -7,7 +7,10 @@ from itertools import combinations
 from typing import Any
 
 import sympy as sp
+from sympy.core.relational import Relational
 
+from ._semialg_backend import call_semialg
+from ._symbolic_policy import bounded_simplify
 from .coverage import CoverageCertificate
 from .local_strata import as_local_stratum, frontier_incidence_complex
 from .mapped_strata import MappedLocalStratum, StratumMap, mapped_local_stratum
@@ -182,7 +185,7 @@ def _rank_formula(jacobian: sp.Matrix, rank: int):
 def _formula_cost(formula: sp.Expr, variables: tuple[sp.Symbol, ...]) -> int:
     """Cheap deterministic proxy for CAD/QE cost."""
     ops = int(sp.count_ops(formula, visual=False))
-    atoms = len(formula.atoms(sp.Relational)) if hasattr(sp, "Relational") else 0
+    atoms = len(formula.atoms(Relational))
     return max(1, (ops + atoms + 1) * max(1, len(variables)) ** 2)
 
 
@@ -218,7 +221,9 @@ def _qe_image(mapping: StratumMap, source_formula: sp.Expr, *, budget: int = 500
                 "no_elimination", 0, True, True, "no source variables remain"
             )
         )
-        return sp.simplify(formula), ProjectionSchedule(tuple(attempts), budget, False)
+        return bounded_simplify(formula), ProjectionSchedule(
+            tuple(attempts), budget, False
+        )
     try:
         from .multivariate_limits_advanced import _planned_image_projection
 
@@ -249,7 +254,7 @@ def _qe_image(mapping: StratumMap, source_formula: sp.Expr, *, budget: int = 500
             )
         )
         if ok:
-            return sp.simplify(planned[0]), ProjectionSchedule(
+            return bounded_simplify(planned[0]), ProjectionSchedule(
                 tuple(attempts), budget, False
             )
     except (
@@ -282,8 +287,9 @@ def _qe_image(mapping: StratumMap, source_formula: sp.Expr, *, budget: int = 500
     try:
         from semialg import quantifier_eliminate
 
-        result = sp.simplify(
-            quantifier_eliminate(
+        result = bounded_simplify(
+            call_semialg(
+                quantifier_eliminate,
                 formula,
                 quantifiers=[*(("exists", v) for v in eliminated)],
                 variables=(*mapping.target_variables, *eliminated),
@@ -325,9 +331,11 @@ def refine_mapped_stratum(mapped: MappedLocalStratum) -> StratifiedMappingResult
                 # Keep the exact rank formula but defer expensive CAD topology.
                 sdim = None
             else:
-                if not is_satisfiable(source, mapping.source_variables):
+                if not call_semialg(is_satisfiable, source, mapping.source_variables):
                     continue
-                sdim = int(region_dimension(source, mapping.source_variables))
+                sdim = int(
+                    call_semialg(region_dimension, source, mapping.source_variables)
+                )
         except (
             ImportError,
             ModuleNotFoundError,
@@ -362,7 +370,9 @@ def refine_mapped_stratum(mapped: MappedLocalStratum) -> StratifiedMappingResult
             try:
                 from semialg import region_dimension
 
-                idim = int(region_dimension(image, mapping.target_variables))
+                idim = int(
+                    call_semialg(region_dimension, image, mapping.target_variables)
+                )
             except (
                 ImportError,
                 ModuleNotFoundError,
@@ -1052,7 +1062,7 @@ def grassmann_tangent_cluster_set(
     try:
         from semialg import region_closure
 
-        closed = region_closure(graph, (*xs, *ps))
+        closed = call_semialg(region_closure, graph, (*xs, *ps))
         formula = sp.simplify(closed.subs(dict(zip(xs, source_target, strict=True))))
     except (
         ImportError,
@@ -1126,7 +1136,8 @@ def check_general_whitney_pair(
         from semialg import quantifier_eliminate, region_closure
 
         bad_a = sp.And(cluster.formula, sp.Not(a_good))
-        qa = quantifier_eliminate(
+        qa = call_semialg(
+            quantifier_eliminate,
             bad_a,
             quantifiers=[*(("exists", p) for p in cluster.coordinates)],
             variables=cluster.coordinates,
@@ -1166,12 +1177,13 @@ def check_general_whitney_pair(
             for j in range(i + 1, ambient)
         )
         joint = sp.And(higher.local_constraint, *rel)
-        joint_closed = region_closure(joint, (*xs, *ps, *ss)).subs(
+        joint_closed = call_semialg(region_closure, joint, (*xs, *ps, *ss)).subs(
             dict(zip(xs, ht, strict=True))
         )
         b_good = sp.And(*_plucker_contains_vector_equations(ps, ss, ambient, k))
         bad_b = sp.And(joint_closed, sp.Not(b_good))
-        qb = quantifier_eliminate(
+        qb = call_semialg(
+            quantifier_eliminate,
             bad_b,
             quantifiers=[*(("exists", p) for p in ps), *(("exists", s) for s in ss)],
             variables=(*ps, *ss),

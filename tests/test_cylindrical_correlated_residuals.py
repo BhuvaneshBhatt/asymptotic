@@ -33,4 +33,23 @@ def test_correlated_directional_acos_image_certifies_dne():
     rho = sp.sqrt(x * x + y * y)
     r = limit(rho / sp.acos(x / rho), (x, y), (0, 0), return_result=True)
     assert r.status is LimitStatus.DOES_NOT_EXIST
-    assert any(e.method == "cluster_set_semantics" for e in r.evidence)
+    assert {e.value for e in r.evidence} == {0, sp.oo}
+    for evidence in r.evidence:
+        sequence = dict(evidence.substitutions)
+        index = next(iter(sequence[y].free_symbols))
+        assert all(sp.limit(value, index, sp.oo) == 0 for value in sequence.values())
+        along = rho.subs(sequence) / sp.atan2(sequence[y], sequence[x])
+        assert sp.limit(along, index, sp.oo) == evidence.value
+
+
+def test_reciprocal_root_sum_attains_distinct_tanh_phases():
+    x, y = sp.symbols("x y", real=True)
+    expr = sp.tanh(1 / (sp.sqrt(x) + sp.sqrt(y)))
+    result = limit(expr, (x, y), (0, 0), return_result=True)
+    assert result.status is LimitStatus.DOES_NOT_EXIST
+    assert {item.value for item in result.evidence} == {0, -sp.I}
+    for item in result.evidence:
+        sequence = dict(item.substitutions)
+        index = next(iter(sequence[x].free_symbols))
+        assert all(sp.limit(value, index, sp.oo) == 0 for value in sequence.values())
+        assert sp.simplify(expr.subs(sequence).subs(index, 1)) == item.value

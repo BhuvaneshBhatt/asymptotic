@@ -49,12 +49,30 @@ class PuiseuxSeries:
 
     def truncate(self, n: int | None = None) -> sp.Expr:
         selected = self.terms if n is None else self.terms[:n]
-        return sp.Add(*(t.as_expr(self.variable) for t in selected))
+        coordinate = self.variable
+        if self.point not in (sp.oo, -sp.oo):
+            coordinate -= self.point
+        return sp.Add(*(t.as_expr(coordinate) for t in selected))
 
     def differentiate(self, order: int = 1) -> PuiseuxSeries:
-        expr = sp.diff(self.truncate(), self.variable, order)
-        return puiseux_series(
-            expr, self.variable, point=self.point, terms=max(1, len(self.terms))
+        if not isinstance(order, int) or order < 0:
+            raise ValueError("derivative order must be a nonnegative integer")
+        differentiated = tuple(
+            PuiseuxTerm(
+                term.exponent - order,
+                term.coefficient * sp.ff(term.exponent, order),
+            )
+            for term in self.terms
+            if sp.ff(term.exponent, order) != 0
+        )
+        ramification = reduce(_lcm, (int(t.exponent.q) for t in differentiated), 1)
+        return PuiseuxSeries(
+            sp.diff(self.expr, self.variable, order),
+            self.variable,
+            self.point,
+            differentiated,
+            ramification,
+            self.branch,
         )
 
     def as_element(self):
@@ -126,9 +144,7 @@ def puiseux_series(
     else:
         raw = sp.series(expr, variable, point, terms).removeO()
         if point != 0:
-            # Represent in powers of (x-point) using a local dummy, then map
-            # back. PuiseuxTerm is defined for zero/infinity coordinates;
-            # nonzero centers return the shifted expression as coefficients.
+            # Coefficients are independent of the shifted coordinate x-point.
             u = sp.Dummy("u")
             local = sp.series(
                 expr.xreplace({variable: u + point}), u, 0, terms
@@ -136,8 +152,10 @@ def puiseux_series(
             local_terms = _extract_puiseux_terms(local, u)
             den = reduce(_lcm, (int(t.exponent.q) for t in local_terms), 1)
             shifted = tuple(PuiseuxTerm(t.exponent, t.coefficient) for t in local_terms)
-            return PuiseuxSeries(expr, variable - point, point, shifted, den, branch)
+            return PuiseuxSeries(expr, variable, point, shifted, den, branch)
     extracted = _extract_puiseux_terms(raw, variable)
+    if point in (sp.oo, -sp.oo):
+        extracted = extracted[::-1]
     ramification = reduce(_lcm, (int(t.exponent.q) for t in extracted), 1)
     return PuiseuxSeries(expr, variable, point, extracted, ramification, branch)
 

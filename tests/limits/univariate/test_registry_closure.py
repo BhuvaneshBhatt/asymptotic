@@ -65,7 +65,8 @@ def test_cusp_domain_uses_uniform_ratio_squeeze():
     result = limit(x / y, (x, y), (0, 0), domain=domain, return_result=True)
     assert result.status is LimitStatus.PROVED
     assert result.value == 0
-    assert result.evidence[-1].method == "domain_ratio_squeeze"
+    assert result.domain == domain
+    assert result.evidence[-1].method == "uniform_polynomial_tube"
 
 
 def test_infinite_target_dispatch_uses_projective_chart():

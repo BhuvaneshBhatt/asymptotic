@@ -11,6 +11,10 @@ returns the first six surviving terms of a possibly nested multiscale
 expansion. The default `terms` behavior is unchanged. Do not combine a
 nondefault `terms` count or an explicit `scale` with `order`.
 
+Both APIs select a `Piecewise` branch only when it is proved to be the first match on the expansion germ. An earlier undecided clause yields an unresolved result. Supply parameter assumptions when they establish the branch.
+
+A fixed parameter can change the leading order or the branch of a reciprocal, logarithm, or power. For example, the series of `x/(a+x)` at zero is unresolved while both `a = 0` and `a != 0` are possible. With `assumptions=sp.Ne(a, 0)`, the first-order prefix is `x/a`. With `assumptions=sp.Eq(a, 0)`, the germ is the constant `1`. Both series modes record the assumption on the result.
+
 ```python
 import sympy as sp
 from asymptotic import multiseries

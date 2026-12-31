@@ -7,7 +7,8 @@ from dataclasses import dataclass
 import sympy as sp
 from funcprops import normalize_assumptions
 
-from ._symbolic_policy import bounded_rsolve
+from ._series_germ import specialize_germ_parameters
+from ._symbolic_policy import bounded_assumption_entails, bounded_rsolve
 from .discrete_scale import (
     DiscreteAsymptoticBranch,
     birkhoff_trjitzinsky_branches,
@@ -37,6 +38,8 @@ class RSolveResult:
     branches: tuple[DiscreteAsymptoticBranch, ...] = ()
     particular_expression: sp.Expr | None = None
     particular_residual: sp.Expr | None = None
+    exact_solution: sp.Expr | None = None
+    conditions: tuple[sp.Basic, ...] = ()
 
     def residual(self, recurrence: sp.Expr | sp.Equality) -> sp.Expr:
         """Return the recurrence residual of the reported finite expression."""
@@ -58,6 +61,53 @@ class RSolveResult:
             replace_shift,
         )
         return sp.expand(substituted)
+
+
+def _recurrence_replays(
+    expression, recurrence, sequence, index, initial_conditions, assumptions
+):
+    """Validate the original equation and every supplied initial value."""
+    substitutions = {
+        term: expression.subs(index, term.args[0])
+        for term in recurrence.atoms(sp.Function)
+        if term.func == sequence.func
+    }
+
+    def zero(defect):
+        defect = sp.refine(defect, assumptions)
+        return defect == 0 or sp.simplify(sp.expand_func(defect)) == 0
+
+    if not zero(recurrence.xreplace(substitutions)):
+        return False
+    for key, value in (initial_conditions or {}).items():
+        if isinstance(key, sp.Basic) and getattr(key, "func", None) == sequence.func:
+            key = key.args[0]
+        if not zero(expression.subs(index, key) - sp.sympify(value)):
+            return False
+    return True
+
+
+def _stable_recurrence_order(recurrence, sequence, index, assumptions):
+    shifts = [
+        term
+        for term in recurrence.atoms(sp.Function)
+        if term.func == sequence.func and (term.args[0] - index).is_Integer
+    ]
+    if not shifts:
+        return True
+    top = max(shifts, key=lambda term: int(term.args[0] - index))
+    coefficient = sp.expand(recurrence).coeff(top)
+    if not coefficient.free_symbols - {index}:
+        return True
+    try:
+        coefficients = sp.Poly(coefficient, index).coeffs()
+    except sp.PolynomialError:
+        return False
+    return any(
+        c.is_zero is False
+        or bounded_assumption_entails(sp.Ne(c, 0), assumptions) is True
+        for c in coefficients
+    )
 
 
 def rsolve(
@@ -89,6 +139,25 @@ def rsolve(
     if isinstance(recurrence, sp.Equality):
         recurrence = sp.expand(recurrence.lhs - recurrence.rhs)
     sequence = sp.sympify(sequence)
+    point = sp.sympify(point)
+    conditions = () if assumptions is sp.S.true else (assumptions,)
+    if initial_conditions:
+        data = sp.Tuple(
+            *(sp.Tuple(key, value) for key, value in initial_conditions.items())
+        )
+        combined, point, assumptions = specialize_germ_parameters(
+            sp.Tuple(recurrence, data), index, point, assumptions
+        )
+        recurrence, data = combined
+        initial_conditions = dict(data)
+    else:
+        recurrence, point, assumptions = specialize_germ_parameters(
+            recurrence, index, point, assumptions
+        )
+    if assumptions is sp.S.false or not _stable_recurrence_order(
+        recurrence, sequence, index, assumptions
+    ):
+        raise NotImplementedError("recurrence order is unresolved on a parameter fiber")
 
     if method not in {"auto", "exact", "native"}:
         raise ValueError("method must be one of: auto, exact, native")
@@ -112,15 +181,17 @@ def rsolve(
             recurrence - (forward - backward - 1 / (index + 1))
         )
         if harmonic_residual == 0:
-            constant = sp.S.Zero
-            if initial_conditions and sequence.func(0) in initial_conditions:
-                constant = sp.sympify(initial_conditions[sequence.func(0)])
+            constant = sp.Dummy("C0")
+            if initial_conditions:
+                location, value = next(iter(initial_conditions.items()))
+                if getattr(location, "func", None) == sequence.func:
+                    location = location.args[0]
+                constant = sp.sympify(value) - sp.harmonic(location)
             exact = sp.harmonic(index) + constant
         else:
             exact = None
     else:
         exact = None
-    exact_error = None
     if exact is None and method in {"auto", "exact"}:
         exact = bounded_rsolve(
             recurrence,
@@ -128,10 +199,14 @@ def rsolve(
             initial_conditions=initial_conditions,
             allow_general=True,
         )
-        if method == "exact" and exact is None:
-            raise NotImplementedError(
-                "exact recurrence solving did not produce a solution"
-            ) from exact_error
+    if exact is not None and not _recurrence_replays(
+        exact, recurrence, sequence, index, initial_conditions, assumptions
+    ):
+        exact = None
+    if method == "exact" and exact is None:
+        raise NotImplementedError(
+            "exact recurrence solving did not produce a solution satisfying the recurrence and initial values"
+        )
 
     if exact is None and method in {"auto", "native"}:
         if initial_conditions:
@@ -142,6 +217,10 @@ def rsolve(
             data = linear_recurrence_data(recurrence, sequence, index)
             branches = birkhoff_trjitzinsky_branches(data, terms=terms)
             particular_data = inhomogeneous_particular_solution(data, terms=terms)
+            if data.forcing != 0 and particular_data is None:
+                raise NotImplementedError(
+                    "the inhomogeneous forcing has no verified particular solution"
+                )
         except (ValueError, NotImplementedError, sp.PolynomialError) as exc:
             if method == "native":
                 raise NotImplementedError(
@@ -173,19 +252,22 @@ def rsolve(
                 branches=branches,
                 particular_expression=None if particular_data is None else particular,
                 particular_residual=particular_residual,
+                conditions=conditions,
             )
 
     if exact is None:
         raise NotImplementedError(
             "recurrence was not resolved by exact or native discrete asymptotic solving"
-        ) from exact_error
+        )
     exact = sp.sympify(exact)
 
-    if point is sp.oo and exact.func is sp.harmonic and exact.args == (index,):
+    harmonic = sp.harmonic(index)
+    offset = exact - harmonic
+    if point is sp.oo and not offset.has(index):
         # Euler--Maclaurin expansion of H_n. SymPy does not currently provide
         # an infinity series for harmonic(n), so avoid falling through to the
         # generic series engine.
-        expression = sp.log(index) + sp.EulerGamma + sp.Rational(1, 2) / index
+        expression = offset + sp.log(index) + sp.EulerGamma + sp.Rational(1, 2) / index
         if terms >= 3:
             expression -= sp.Rational(1, 12) / index**2
         if terms >= 5:
@@ -200,6 +282,8 @@ def rsolve(
             series=None,
             limitation=None,
             branches=(),
+            exact_solution=exact,
+            conditions=conditions,
         )
 
     try:
@@ -224,4 +308,6 @@ def rsolve(
         series=series,
         limitation=None,
         branches=(),
+        exact_solution=exact,
+        conditions=conditions,
     )

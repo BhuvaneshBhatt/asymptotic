@@ -1,3 +1,4 @@
+import pytest
 import sympy as sp
 
 from asymptotic.multivariate_limits_advanced import joint_cluster_geometry
@@ -50,3 +51,18 @@ def test_three_variable_newton_fan_contains_all_face_dimensions():
     assert fan.coverage_certified
     assert {cone.dimension for cone in fan.cones} == {0, 1, 2}
     assert any(cone.representative_weight == (6, 3, 2) for cone in fan.cones)
+
+
+@pytest.mark.parametrize("coordinate, expected", [(0, (0, 1)), (1, (1, 0))])
+def test_joint_cluster_on_coordinate_slice(coordinate, expected):
+    x, y = sp.symbols("x y", real=True)
+    coords = (x, y)
+    radius_squared = x**2 + y**2
+    result = joint_cluster_geometry(
+        (x**2 / radius_squared, y**2 / radius_squared),
+        coords,
+        (0, 0),
+        domain=sp.Eq(coords[coordinate], 0),
+    )
+    assert result.certified
+    assert result.cluster_set == sp.FiniteSet(sp.Tuple(*expected))

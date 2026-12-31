@@ -55,10 +55,14 @@ def _prefix(result):
         return result
     if result is None:
         return None
+    if getattr(result, "status", None) == "unknown":
+        return result
     value = result.truncate()
     branch = getattr(result, "branch", None)
-    condition = None if branch is None else branch.condition
-    return conditional(value, sp.S.true if condition is None else condition)
+    conditions = getattr(result, "conditions", ())
+    if branch is not None and branch.condition is not None:
+        conditions = (*conditions, branch.condition)
+    return conditional(value, sp.And(*conditions))
 
 
 def _branches(result):

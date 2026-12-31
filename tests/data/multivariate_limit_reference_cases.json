@@ -1,9 +1,13 @@
 [
   {
-    "expected_kind": "unevaluated",
+    "audit_note": "The positive even integer subsequence is identically one, while the odd integer subsequence equals (1/2)**k and tends to zero.",
+    "expected_kind": "dne",
     "expression": "(3/4 + (-1)**k/4)**k",
     "id": "multivariate_reference_0001",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "unevaluated"
+    },
     "target": [
       "oo"
     ],
@@ -137,9 +141,21 @@
   },
   {
     "expected_kind": "dne",
+    "expected_strata": [
+      {
+        "condition": "Eq(1-cosh(x), 0)",
+        "status": "PROVED",
+        "value": "0"
+      },
+      {
+        "condition": "Ne(1-cosh(x), 0)",
+        "status": "DOES_NOT_EXIST"
+      }
+    ],
     "expression": "(1 - cosh(x))*(k**2/(h**2 + k**2)**(3/2) + 1)",
     "id": "multivariate_reference_0009",
     "multiplicity": 2,
+    "normalization_note": "Retain the fixed coefficient-zero parameter cell instead of unconditional nonexistence.",
     "options": [
       "analytic"
     ],
@@ -150,7 +166,10 @@
     "variables": [
       "h",
       "k"
-    ],
+    ]
+  },
+  {
+    "expected_kind": "dne",
     "expected_strata": [
       {
         "condition": "Eq(1-cosh(x), 0)",
@@ -162,13 +181,10 @@
         "status": "DOES_NOT_EXIST"
       }
     ],
-    "normalization_note": "Retain the fixed coefficient-zero parameter cell instead of unconditional nonexistence."
-  },
-  {
-    "expected_kind": "dne",
     "expression": "(1 - cosh(x))*log(k**2/(h**2 + k**2) + 1)/sqrt(h**2 + k**2)",
     "id": "multivariate_reference_0010",
     "multiplicity": 2,
+    "normalization_note": "Retain the fixed coefficient-zero parameter cell instead of unconditional nonexistence.",
     "options": [
       "analytic"
     ],
@@ -179,25 +195,28 @@
     "variables": [
       "h",
       "k"
-    ],
+    ]
+  },
+  {
+    "audit_note": "The constant numerator exp(x)-1 controls the cylindrical simple pole. On its zero fiber the cosine has an error of order h**2 and the quotient tends to zero.",
+    "expected_kind": "value",
     "expected_strata": [
       {
-        "condition": "Eq(1-cosh(x), 0)",
+        "condition": "Eq(exp(x)-1,0)",
         "status": "PROVED",
         "value": "0"
       },
       {
-        "condition": "Ne(1-cosh(x), 0)",
+        "condition": "Ne(exp(x)-1,0)",
         "status": "DOES_NOT_EXIST"
       }
     ],
-    "normalization_note": "Retain the fixed coefficient-zero parameter cell instead of unconditional nonexistence."
-  },
-  {
-    "expected_kind": "dne",
     "expression": "(exp(x)*cos((2*h)/sqrt(5)) - \n  exp(x)**0*cos(0))/h",
     "id": "multivariate_reference_0011",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "target": [
       "0",
       "0"
@@ -244,12 +263,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The Euclidean norm dominates each coordinate, giving a bound by the distance.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(h*k)/Norm((h, k))",
+    "expression": "h*k/sqrt(h**2+k**2)",
     "id": "multivariate_reference_0014",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "(h*k)/Norm((h, k))"
+    },
     "target": [
       "0",
       "0"
@@ -260,12 +284,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The norm is nonzero at the target, so there is ordinary continuity.",
+    "executable": true,
     "expected": "500*sqrt(2)",
     "expected_kind": "value",
-    "expression": "(h*k)/Norm((h, k))",
+    "expression": "h*k/sqrt(h**2+k**2)",
     "id": "multivariate_reference_0015",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "(h*k)/Norm((h, k))"
+    },
     "target": [
       "1000",
       "1000"
@@ -717,17 +746,26 @@
     ]
   },
   {
+    "assumptions": "(a>0)&(re(Z**2)>0)",
+    "audit_note": "The source rays are represented by real p>0 and eps>0. The exponent stays bounded away from zero, uniformly over the punctured chart.",
     "directions": [
       "-1",
       "-1"
     ],
-    "domain": "a > 0 && Re(Z**2) > 0 && a > 0 && Re(Z**2) > 0",
-    "executable": false,
-    "expected_kind": "unknown",
-    "expression": "p**(1 -\n       eps)*(1/(sqrt(a)*\n         E**(Z**2/(4*a))) + (p*(2*a - Z**2))/(4*a**(5/2)*\n         E**(Z**2/(4*a))) + (p**2*(12*a**2 - 12*a*Z**2 + Z**4))/(32*a**(9/2)*\n         E**(Z**2/(4*a))))",
+    "domain": "(p>0)&(eps>0)",
+    "executable": true,
+    "expected": "0",
+    "expected_kind": "value",
+    "expression": "p**(1-eps)*exp(-Z**2/(4*a))*(1+p*(2*a-Z**2)/(4*a**2)+p**2*(12*a**2-12*a*Z**2+Z**4)/(32*a**4))/sqrt(a)",
     "id": "multivariate_reference_0043",
     "interruptibility": true,
     "multiplicity": 2,
+    "original_contract": {
+      "domain": "a > 0 && Re(Z**2) > 0 && a > 0 && Re(Z**2) > 0",
+      "executable": false,
+      "expected_kind": "unknown",
+      "expression": "p**(1 -\n       eps)*(1/(sqrt(a)*\n         E**(Z**2/(4*a))) + (p*(2*a - Z**2))/(4*a**(5/2)*\n         E**(Z**2/(4*a))) + (p**2*(12*a**2 - 12*a*Z**2 + Z**4))/(32*a**(9/2)*\n         E**(Z**2/(4*a))))"
+    },
     "target": [
       "0",
       "0"
@@ -801,22 +839,39 @@
     ]
   },
   {
+    "assumptions": "Q.real(j)",
+    "audit_note": "A translated displacement coordinate makes the real approach explicit. The power is bounded by its square root, and the complex phase has fixed modulus.",
     "directions": [
       "1",
       "-1"
     ],
-    "domain": "del > 0",
-    "executable": false,
-    "expected_kind": "unevaluated",
-    "expression": "(t1 - 2* pi/del)**(1 - eps)*(E**(I*(2*j*pi - 1)))",
+    "domain": "(u<0)&(eps>0)",
+    "executable": true,
+    "expected": "0",
+    "expected_kind": "value",
+    "expression": "u**(1-eps)*exp(I*(2*j*pi-1))",
     "id": "multivariate_reference_0048",
     "multiplicity": 1,
+    "original_contract": {
+      "domain": "del > 0",
+      "executable": false,
+      "expected_kind": "unevaluated",
+      "expression": "(t1 - 2* pi/del)**(1 - eps)*(E**(I*(2*j*pi - 1)))",
+      "target": [
+        "(2*pi)/del",
+        "0"
+      ],
+      "variables": [
+        "t1",
+        "eps"
+      ]
+    },
     "target": [
-      "(2*pi)/del",
+      "0",
       "0"
     ],
     "variables": [
-      "t1",
+      "u",
       "eps"
     ]
   },
@@ -874,12 +929,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, 0)",
-    "expected_kind": "value",
-    "expression": "(((x - 5)**2*y)*(x, y))/((x - 5)**4 + y**2)",
+    "audit_note": "The first coordinate has distinct quartic path values, so the vector limit does not exist.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(x*(x-5)**2*y/((x-5)**4+y**2), (x-5)**2*y**2/((x-5)**4+y**2))",
     "id": "multivariate_reference_0052",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, 0)",
+      "expected_kind": "value",
+      "expression": "(((x - 5)**2*y)*(x, y))/((x - 5)**4 + y**2)"
+    },
     "target": [
       "5",
       "0"
@@ -922,12 +983,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator tends to -0.5, and the radius vanishes from above.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "((3*x*y**2 - y**3)/(x**2 + y**2) - 1 - \n  0.5` y)/sqrt((x - 1)**2 + (y - 1)**2)",
+    "expression": "((3*x*y**2-y**3)/(x**2+y**2)-1-0.5*y)/sqrt((x-1)**2+(y-1)**2)",
     "id": "multivariate_reference_0055",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((3*x*y**2 - y**3)/(x**2 + y**2) - 1 - \n  0.5` y)/sqrt((x - 1)**2 + (y - 1)**2)"
+    },
     "target": [
       "1",
       "1"
@@ -953,12 +1019,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "((log(x)*tan(x - 1))*(x, y))/(\n x*y - x - y + 1)",
+    "audit_note": "The first coordinate is asymptotic to (x-1)/(y-1) on nonzero straight displacements.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(x*log(x)*tan(x-1)/(x*y-x-y+1), y*log(x)*tan(x-1)/(x*y-x-y+1))",
     "id": "multivariate_reference_0057",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "((log(x)*tan(x - 1))*(x, y))/(\n x*y - x - y + 1)"
+    },
     "target": [
       "1",
       "1"
@@ -969,12 +1041,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, 0)",
-    "expected_kind": "value",
-    "expression": "((sin(x)*(1 - cos(y)))*(E**y, y))/(x**2 + y**4)",
+    "audit_note": "The first coordinate is asymptotic to x*y**2/(2*(x**2+y**4)); the parabolic path and axis disagree.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(exp(y)*sin(x)*(1-cos(y))/(x**2+y**4), y*sin(x)*(1-cos(y))/(x**2+y**4))",
     "id": "multivariate_reference_0058",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, 0)",
+      "expected_kind": "value",
+      "expression": "((sin(x)*(1 - cos(y)))*(E**y, y))/(x**2 + y**4)"
+    },
     "target": [
       "0",
       "0"
@@ -1015,12 +1093,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Both coordinate numerators have strictly positive center values.",
+    "executable": true,
     "expected": "(oo, oo)",
     "expected_kind": "value",
-    "expression": "((x + x**2 + y, x**2 + y**2) - (3, 2)*(x - 1) - (1, 2)*(y - 1))/\n Norm((x, y) - (1, 1))",
+    "expression": "Tuple((x+x**2+y-3*(x-1)-(y-1))/sqrt((x-1)**2+(y-1)**2),(x**2+y**2-2*(x-1)-2*(y-1))/sqrt((x-1)**2+(y-1)**2))",
     "id": "multivariate_reference_0061",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((x + x**2 + y, x**2 + y**2) - (3, 2)*(x - 1) - (1, 2)*(y - 1))/\n Norm((x, y) - (1, 1))"
+    },
     "target": [
       "1",
       "1"
@@ -1031,12 +1114,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The components of the normalized vector are bounded by one and x+y vanishes.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "((x + y)*((x), (y)))/Norm(((x), (y)))",
+    "expression": "Tuple(x*(x+y)/sqrt(x**2+y**2),y*(x+y)/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0062",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((x + y)*((x), (y)))/Norm(((x), (y)))"
+    },
     "target": [
       "0",
       "0"
@@ -1047,12 +1135,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The components of the normalized vector are bounded by one and x+y vanishes.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "((x + y)*(x, y))/Norm((x, y))",
+    "expression": "Tuple(x*(x+y)/sqrt(x**2+y**2),y*(x+y)/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0063",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "((x + y)*(x, y))/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -1063,12 +1156,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "((x), (y))/Norm(((x), (y)))",
+    "audit_note": "The normalized vector has different attained coordinate-axis values.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(x/sqrt(x**2+y**2),y/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0064",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "((x), (y))/Norm(((x), (y)))"
+    },
     "target": [
       "0",
       "0"
@@ -1079,11 +1178,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated inexact coefficients and multiplication. A positive diagonal and the positive x-axis side give distinct attained values.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "((x**2 + y**2)*y*(1.5` (x*y)**1.5`) - (x*y)**1.5` (2*x))/(x**2 + \n   y**2)**2",
+    "expression": "((x**2+y**2)*y*(1.5*(x*y)**1.5)-2*x*(x*y)**1.5)/(x**2+y**2)**2",
     "id": "multivariate_reference_0065",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((x**2 + y**2)*y*(1.5` (x*y)**1.5`) - (x*y)**1.5` (2*x))/(x**2 + \n   y**2)**2"
+    },
     "target": [
       "0",
       "0"
@@ -1111,17 +1215,6 @@
   {
     "expected": "ConditionalExpression(0, Ne(a, 0))",
     "expected_kind": "value",
-    "expression": "((x*y)/((x - a)**2 + y**2))",
-    "id": "multivariate_reference_0067",
-    "multiplicity": 1,
-    "target": [
-      "0",
-      "0"
-    ],
-    "variables": [
-      "x",
-      "y"
-    ],
     "expected_strata": [
       {
         "condition": "Ne(a, 0)",
@@ -1133,15 +1226,31 @@
         "status": "DOES_NOT_EXIST"
       }
     ],
-    "normalization_note": "Restored the fixed-parameter condition and singular parameter cell."
+    "expression": "((x*y)/((x - a)**2 + y**2))",
+    "id": "multivariate_reference_0067",
+    "multiplicity": 1,
+    "normalization_note": "Restored the fixed-parameter condition and singular parameter cell.",
+    "target": [
+      "0",
+      "0"
+    ],
+    "variables": [
+      "x",
+      "y"
+    ]
   },
   {
-    "executable": false,
+    "audit_note": "The scalar cofactor is bounded by 1+abs(x); both components vanish.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "((x, y)*(Abs(y) + x*y))/(x**2 + Abs(y))",
+    "expression": "Tuple(x*(Abs(y)+x*y)/(x**2+Abs(y)),y*(Abs(y)+x*y)/(x**2+Abs(y)))",
     "id": "multivariate_reference_0068",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((x, y)*(Abs(y) + x*y))/(x**2 + Abs(y))"
+    },
     "target": [
       "0",
       "0"
@@ -1152,12 +1261,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The components of the normalized vector are bounded by one and x+y vanishes.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "((x, y)*(x + y))/Norm((x, y))",
+    "expression": "Tuple(x*(x+y)/sqrt(x**2+y**2),y*(x+y)/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0069",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((x, y)*(x + y))/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -1168,11 +1282,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The diagonal and axis separate the cubic angular quotient from the linear one.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "((y - 2)**3*(1 + x**4*y - 2*x**4) + x**3)/\n  Norm((x, y) - (0, 2))**3 - (x + y - 2)/Norm((x, y) - (0, 2))",
+    "expression": "((y-2)**3*(1+x**4*y-2*x**4)+x**3)/((x**2+(y-2)**2)**Rational(3,2))-(x+y-2)/sqrt(x**2+(y-2)**2)",
     "id": "multivariate_reference_0070",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "((y - 2)**3*(1 + x**4*y - 2*x**4) + x**3)/\n  Norm((x, y) - (0, 2))**3 - (x + y - 2)/Norm((x, y) - (0, 2))"
+    },
     "target": [
       "0",
       "2"
@@ -1183,6 +1302,7 @@
     ]
   },
   {
+    "audit_note": "Real approach coordinates require a real center parameter. The uniform norm bound applies for every such center.",
     "expected": "0",
     "expected_kind": "value",
     "expression": "(-(x + y)**2 + sin((x + y)**2))/((x + y)*sqrt(x**2 + y**2))",
@@ -1190,6 +1310,10 @@
     "multiplicity": 2,
     "options": [
       "analytic"
+    ],
+    "original_contract": {},
+    "real_parameters": [
+      "a"
     ],
     "target": [
       "a",
@@ -1740,12 +1864,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator's center value is -2 and the squared radius is positive.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "(1 - 3*x + x*y - 3*x + x**2 + y**2)/\n Norm((x - 1, y - 1))**2",
+    "expression": "(1-3*x+x*y-3*x+x**2+y**2)/((x-1)**2+(y-1)**2)",
     "id": "multivariate_reference_0104",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(1 - 3*x + x*y - 3*x + x**2 + y**2)/\n Norm((x - 1, y - 1))**2"
+    },
     "target": [
       "1",
       "1"
@@ -1756,12 +1885,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator tends to -1 and the radius vanishes positively.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "(1 - 3*x + x*y)/Norm((x - 1, y - 1))",
+    "expression": "(1-3*x+x*y)/sqrt((x-1)**2+(y-1)**2)",
     "id": "multivariate_reference_0105",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(1 - 3*x + x*y)/Norm((x - 1, y - 1))"
+    },
     "target": [
       "1",
       "1"
@@ -1996,11 +2130,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The y=0 path gives zero; the positive diagonal diverges with a cubic logarithm.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(1/((x**2 + \n   y**2)**2))(6*x*y*(x**2 + y**2)*log(x**2 + y**2) - (4*x**3*y)*log(\n      x**2 + y**2) - 4*x**3*y)*log(x**2 + y**2)**2",
+    "expression": "(6*x*y*(x**2+y**2)*log(x**2+y**2)-4*x**3*y*log(x**2+y**2)-4*x**3*y)*log(x**2+y**2)**2/(x**2+y**2)**2",
     "id": "multivariate_reference_0119",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(1/((x**2 + \n   y**2)**2))(6*x*y*(x**2 + y**2)*log(x**2 + y**2) - (4*x**3*y)*log(\n      x**2 + y**2) - 4*x**3*y)*log(x**2 + y**2)**2"
+    },
     "target": [
       "0",
       "0"
@@ -2096,11 +2235,17 @@
     ]
   },
   {
-    "executable": false,
-    "expected_kind": "unknown",
+    "audit_note": "The nonzero positive target is a continuity point. Treat its source numbers as inexact.",
+    "executable": true,
+    "expected": "(2**Rational(Float('1.00000000000000e-5'))**2-1)/(2*Rational(Float('1.00000000000000e-5')))",
+    "expected_kind": "value",
     "expression": "(2**(x*y) - 1)/(Abs(x) + Abs(y))",
     "id": "multivariate_reference_0125",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "unknown"
+    },
     "target": [
       "1.00000000000000e-5",
       "1.00000000000000e-5"
@@ -2271,12 +2416,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator tends to two and the positive radius tends to zero.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "(2.` (cos(x) - 1) + 2.` (cos(x) - x))/sqrt(\n x**2 + y**2)",
+    "expression": "(2.0*(cos(x)-1)+2.0*(cos(x)-x))/sqrt(x**2+y**2)",
     "id": "multivariate_reference_0136",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(2.` (cos(x) - 1) + 2.` (cos(x) - x))/sqrt(\n x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -2526,11 +2676,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "A diagonal path has nonzero cubic angular value and an axis gives zero.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(4*x**2*y)/Norm((x, y))**3",
+    "expression": "4*x**2*y/(x**2+y**2)**Rational(3,2)",
     "id": "multivariate_reference_0152",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(4*x**2*y)/Norm((x, y))**3"
+    },
     "target": [
       "0",
       "0"
@@ -2661,12 +2816,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The positive numerator power vanishes uniformly against the bounded sine and divergent logarithmic denominator.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(Abs(y)**2.9` sin(y/x))/(y**4 + log(Abs(x))**2)",
+    "expression": "Abs(y)**2.9*sin(y/x)/(y**4+log(Abs(x))**2)",
     "id": "multivariate_reference_0161",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "(Abs(y)**2.9` sin(y/x))/(y**4 + log(Abs(x))**2)"
+    },
     "target": [
       "0",
       "0"
@@ -2736,11 +2896,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The positive diagonal and x=2*y give different exact angular values with the encoded decimal coefficients.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(Min(0.5` x**2, 2*y**2) 2)/x**2 + (Min(0.5` x**2, 2*y**2) 0.5`)/\n  y**2",
+    "expression": "2*Min(0.5*x**2,2*y**2)/x**2+0.5*Min(0.5*x**2,2*y**2)/y**2",
     "id": "multivariate_reference_0166",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(Min(0.5` x**2, 2*y**2) 2)/x**2 + (Min(0.5` x**2, 2*y**2) 0.5`)/\n  y**2"
+    },
     "target": [
       "0",
       "0"
@@ -2751,11 +2916,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The diagonal and x=2*y yield different angular limits.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(Min(x**2, y**2) 2)/x**2 + (Min(x**2, y**2) 0.5`)/\n  y**2",
+    "expression": "2*Min(x**2,y**2)/x**2+0.5*Min(x**2,y**2)/y**2",
     "id": "multivariate_reference_0167",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(Min(x**2, y**2) 2)/x**2 + (Min(x**2, y**2) 0.5`)/\n  y**2"
+    },
     "target": [
       "0",
       "0"
@@ -2766,12 +2936,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Adding y**2 to both coordinates preserves a vanishing continuous norm; the normalized vector is bounded.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "(Norm(((x, y) + y**2))*(x, y))/Norm((x, y))",
+    "expression": "Tuple(x*sqrt((x+y**2)**2+(y+y**2)**2)/sqrt(x**2+y**2), y*sqrt((x+y**2)**2+(y+y**2)**2)/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0168",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(Norm(((x, y) + y**2))*(x, y))/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -2883,12 +3058,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The quotient (y-1)/sin(pi*y) has limit -1/pi and the remaining pole is proportional to x**-2.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "(cos(1 - 2*x*y)*(y - 1))/((x**2*y 2)*sin(pi*y))",
+    "expression": "cos(1-2*x*y)*(y-1)/(2*x**2*y*sin(pi*y))",
     "id": "multivariate_reference_0176",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(cos(1 - 2*x*y)*(y - 1))/((x**2*y 2)*sin(pi*y))"
+    },
     "target": [
       "0",
       "1"
@@ -3259,11 +3439,15 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The y=0 path tends to zero, while x=y**2/(1-y)+y**3 gives a nonzero limit.",
+    "executable": true,
     "expected_kind": "dne",
     "expression": "(exp(y**3 + x**2) - 1)/(x*y + y**2 - x)",
     "id": "multivariate_reference_0198",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "reference_note": "context-dependent expectation",
     "target": [
       "0",
@@ -3388,13 +3572,25 @@
     ]
   },
   {
-    "expected": "oo*(m(0) + n(0))",
+    "analytic_functions": [
+      "m",
+      "n"
+    ],
+    "expected": "ConditionalExpression(DirectionalInfinity((m(0) + n(0))/Abs(m(0) + n(0))), Ne(m(0) + n(0), 0))",
     "expected_kind": "value",
     "expression": "(m(-a + x) + n(-b + y))/sqrt((-a + x)**2 + (-b + y)**2)",
     "id": "multivariate_reference_0206",
     "multiplicity": 2,
-    "options": [
-      "analytic"
+    "original_contract": {
+      "expected": "oo*(m(0) + n(0))",
+      "expected_kind": "value",
+      "options": [
+        "analytic"
+      ]
+    },
+    "real_parameters": [
+      "a",
+      "b"
     ],
     "target": [
       "a",
@@ -3506,12 +3702,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator tends to -1.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "(sin(x) - 1 - x - 0.5` x**2)/sqrt(x**2 + y**2)",
+    "expression": "(sin(x)-1-x-0.5*x**2)/sqrt(x**2+y**2)",
     "id": "multivariate_reference_0213",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(sin(x) - 1 - x - 0.5` x**2)/sqrt(x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -3574,10 +3775,29 @@
     ]
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "At nonzero integer multiples of pi the denominators coincide and the combined numerator has nonzero center. Other shifts admit incompatible signed subsequences.",
+    "expected_kind": "value",
+    "expected_strata": [
+      {
+        "condition": "Ne(sin(a),0)",
+        "status": "DOES_NOT_EXIST"
+      },
+      {
+        "condition": "Eq(a,0)",
+        "status": "DOES_NOT_EXIST"
+      },
+      {
+        "condition": "Eq(sin(a),0) & Ne(a,0)",
+        "status": "PROVED",
+        "value": "DirectionalInfinity(sign(sin(pi*a/2)*cos(a)))"
+      }
+    ],
     "expression": "(sin(y)*cos(y))/(sin(y)**2 + sinh(x)**2) - (\n  sin((pi*y)/2 - (pi*a)/2)*cos(y - a))/(\n  sin(y - a)**2 + sinh(x)**2)",
     "id": "multivariate_reference_0217",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "target": [
       "0",
       "0"
@@ -3621,12 +3841,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The quotient is bounded by sqrt(abs(x*y)) because 2*abs(x*y)<=x**2+y**2.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(sqrt(Abs(x*y)) 2*(x*y))/(x**2 + y**2)",
+    "expression": "2*sqrt(Abs(x*y))*x*y/(x**2+y**2)",
     "id": "multivariate_reference_0220",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(sqrt(Abs(x*y)) 2*(x*y))/(x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -3669,12 +3894,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Each coordinate divided by the radius is bounded, and tan of the squared radius vanishes.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "(tan(x**2 + y**2)*(x, y))/sqrt(x**2 + y**2)",
+    "expression": "Tuple(x*tan(x**2+y**2)/sqrt(x**2+y**2),y*tan(x**2+y**2)/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0223",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "(tan(x**2 + y**2)*(x, y))/sqrt(x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -4050,11 +4280,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "On real coordinates conjugation fixes y; the axis and x=y**4 give distinct limits.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(x*(Conjugate(y) 8))/(x**3 + y**12)",
+    "expression": "x*y**8/(x**3+y**12)",
     "id": "multivariate_reference_0246",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*(Conjugate(y) 8))/(x**3 + y**12)"
+    },
     "target": [
       "0",
       "0"
@@ -4083,12 +4318,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "(x*(y - 1))/x**2 + (y - 1)**2*(x, y)",
+    "audit_note": "Broadcast the scalar over both components. The paths y=1 and y=1+x give different vector values.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple((y-1)/x+x*(y-1)**2,(y-1)/x+y*(y-1)**2)",
     "id": "multivariate_reference_0248",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "(x*(y - 1))/x**2 + (y - 1)**2*(x, y)"
+    },
     "target": [
       "0",
       "1"
@@ -4770,11 +5011,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(x**2*y*(y**3 - 1))/(x**2 + y**2)**1.5`",
+    "expression": "x**2*y*(y**3-1)/(x**2+y**2)**1.5",
     "id": "multivariate_reference_0290",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x**2*y*(y**3 - 1))/(x**2 + y**2)**1.5`"
+    },
     "target": [
       "0",
       "0"
@@ -4817,12 +5063,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(x**2*y*sin(sqrt(x**2 + y**2)))/(x**2 + y**2)**1.5`",
+    "expression": "x**2*y*sin(sqrt(x**2+y**2))/(x**2+y**2)**1.5",
     "id": "multivariate_reference_0293",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x**2*y*sin(sqrt(x**2 + y**2)))/(x**2 + y**2)**1.5`"
+    },
     "target": [
       "0",
       "0"
@@ -4833,12 +5084,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(x**20*y**22)/(x**2 + y**2)**0.1`",
+    "expression": "x**20*y**22/(x**2+y**2)**0.1",
     "id": "multivariate_reference_0294",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x**20*y**22)/(x**2 + y**2)**0.1`"
+    },
     "target": [
       "0",
       "0"
@@ -5096,10 +5352,25 @@
     ]
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "At a=1 the quotient is identically one on the punctured domain. For a\u22601 the axis and an admissible quadratic curve give different values.",
+    "expected_kind": "value",
+    "expected_strata": [
+      {
+        "condition": "Eq(a - 1, 0)",
+        "status": "PROVED",
+        "value": "1"
+      },
+      {
+        "condition": "Ne(a - 1, 0)",
+        "status": "DOES_NOT_EXIST"
+      }
+    ],
     "expression": "(x**4 + y**2)/(a*y**2 + x**4)",
     "id": "multivariate_reference_0310",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "real_parameters": [
       "a"
     ],
@@ -5355,12 +5626,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(x**4 - y**4)/(x**2 + y**2)**1.1`",
+    "expression": "(x**4-y**4)/(x**2+y**2)**1.1",
     "id": "multivariate_reference_0325",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x**4 - y**4)/(x**2 + y**2)**1.1`"
+    },
     "target": [
       "0",
       "0"
@@ -5614,12 +5890,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(x*y)**3/(x**2 + y**2)**2.5`",
+    "expression": "(x*y)**3/(x**2+y**2)**2.5",
     "id": "multivariate_reference_0340",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*y)**3/(x**2 + y**2)**2.5`"
+    },
     "target": [
       "0",
       "0"
@@ -5630,11 +5911,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected_kind": "dne",
-    "expression": "(x*y)/((x**2 + y**2) 0.5`)",
+    "audit_note": "Any positive relative power less than one is dominated by the quadratic numerator.",
+    "executable": true,
+    "expected": "0",
+    "expected_kind": "value",
+    "expression": "x*y/(x**2+y**2)**0.5",
     "id": "multivariate_reference_0341",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "dne",
+      "expression": "(x*y)/((x**2 + y**2) 0.5`)"
+    },
     "target": [
       "0",
       "0"
@@ -5660,12 +5948,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Use the Euclidean norm in real coordinates.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(x*y)/Norm((x, y))",
+    "expression": "x*y/sqrt(x**2+y**2)",
     "id": "multivariate_reference_0343",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*y)/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -5676,11 +5969,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The axis and diagonal have distinct attained angular values.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(x*y)/Norm((x, y))**2",
+    "expression": "x*y/(x**2+y**2)",
     "id": "multivariate_reference_0344",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*y)/Norm((x, y))**2"
+    },
     "target": [
       "0",
       "0"
@@ -5773,11 +6071,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "(x*y**2 + y**4)/(x**2 + y**2)**1.5`",
+    "expression": "(x*y**2+y**4)/(x**2+y**2)**1.5",
     "id": "multivariate_reference_0350",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*y**2 + y**4)/(x**2 + y**2)**1.5`"
+    },
     "target": [
       "0",
       "0"
@@ -5806,12 +6109,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "(x*y**2 - tan(x**2*y))/(0.5` x**2 + y**2)",
+    "expression": "(x*y**2-tan(x**2*y))/(0.5*x**2+y**2)",
     "id": "multivariate_reference_0352",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*y**2 - tan(x**2*y))/(0.5` x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -5822,12 +6130,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The bounded trigonometric factors multiply amplitudes that vanish at the target. Broadcast the scalar term over the two components.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "(x*y**2 - x)*sin(1/(y - 1)) - ((x*y**2 - y)*cos(1/(x - 1)))*(x, \n    y)",
+    "expression": "Tuple((x*y**2-x)*sin(1/(y-1))-x*(x*y**2-y)*cos(1/(x-1)),(x*y**2-x)*sin(1/(y-1))-y*(x*y**2-y)*cos(1/(x-1)))",
     "id": "multivariate_reference_0353",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x*y**2 - x)*sin(1/(y - 1)) - ((x*y**2 - y)*cos(1/(x - 1)))*(x, \n    y)"
+    },
     "target": [
       "1",
       "1"
@@ -5930,12 +6243,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Broadcast the scalar arithmetic over the vector. Every component is continuous at the encoded target.",
+    "executable": true,
     "expected": "(-1, -1)",
     "expected_kind": "value",
-    "expression": "(x, y)*log(x) + y/x**2 + y - 1",
+    "expression": "Tuple(x*log(x)+y/x**2+y-1,y*log(x)+y/x**2+y-1)",
     "id": "multivariate_reference_0359",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "(x, y)*log(x) + y/x**2 + y - 1"
+    },
     "target": [
       "1",
       "0"
@@ -5946,12 +6264,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "(x, y)/Norm((x, y))",
+    "audit_note": "The normalized vector has different attained coordinate-axis values.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(x/sqrt(x**2+y**2),y/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0360",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "(x, y)/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -5962,12 +6286,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "(x, y)/Norm((x, y), 2)",
+    "audit_note": "The normalized vector has different attained coordinate-axis values.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(x/sqrt(x**2+y**2),y/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0361",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "(x, y)/Norm((x, y), 2)"
+    },
     "target": [
       "0",
       "0"
@@ -6180,13 +6510,28 @@
     ]
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "The zero parameter removes the atan term. The axis and x=y**2 give incompatible limits at every nonzero parameter.",
+    "expected_kind": "value",
+    "expected_strata": [
+      {
+        "condition": "Eq(z,0)",
+        "status": "PROVED",
+        "value": "1"
+      },
+      {
+        "condition": "Ne(z,0)",
+        "status": "DOES_NOT_EXIST"
+      }
+    ],
     "expression": "(z**4*atan(x**2*y) + sin(2*x**4 + y**8))/(2*x**4 + y**8)",
     "id": "multivariate_reference_0375",
     "multiplicity": 2,
     "options": [
       "analytic"
     ],
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "target": [
       "0",
       "0"
@@ -6197,12 +6542,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "-((2*y*(-(x*y) + atan(x)*cos(y)))/(x**2 + y**2)**2) + ((-x - \n     atan(x)*sin(y))*(x, y))/(x**2 + y**2)",
+    "audit_note": "Broadcast the scalar terms. The x-axis and y-axis differ in the first coordinate, so the simultaneous vector limit does not exist.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(-2*y*(-x*y+atan(x)*cos(y))/(x**2+y**2)**2+x*(-x-atan(x)*sin(y))/(x**2+y**2),-2*y*(-x*y+atan(x)*cos(y))/(x**2+y**2)**2+y*(-x-atan(x)*sin(y))/(x**2+y**2))",
     "id": "multivariate_reference_0376",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "-((2*y*(-(x*y) + atan(x)*cos(y)))/(x**2 + y**2)**2) + ((-x - \n     atan(x)*sin(y))*(x, y))/(x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -6227,12 +6578,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator tends to -1 and the radius vanishes positively.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "-(x/Norm((x, y) - (1, 1)))",
+    "expression": "-x/sqrt((x-1)**2+(y-1)**2)",
     "id": "multivariate_reference_0378",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "-(x/Norm((x, y) - (1, 1)))"
+    },
     "target": [
       "1",
       "1"
@@ -6243,12 +6599,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator tends to -1 and the radius vanishes positively.",
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
-    "expression": "-(y/Norm((x, y) - (1, 1)))",
+    "expression": "-y/sqrt((x-1)**2+(y-1)**2)",
     "id": "multivariate_reference_0379",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "-(y/Norm((x, y) - (1, 1)))"
+    },
     "target": [
       "1",
       "1"
@@ -6537,11 +6898,30 @@
     ]
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "At nonzero integer multiples of pi the denominators coincide and the combined numerator has nonzero center. Other shifts admit incompatible signed subsequences.",
+    "expected_kind": "value",
+    "expected_strata": [
+      {
+        "condition": "Ne(sin(a),0)",
+        "status": "DOES_NOT_EXIST"
+      },
+      {
+        "condition": "Eq(a,0)",
+        "status": "DOES_NOT_EXIST"
+      },
+      {
+        "condition": "Eq(sin(a),0) & Ne(a,0)",
+        "status": "PROVED",
+        "value": "DirectionalInfinity(sign(sin(pi*a/2)*cos(a)))"
+      }
+    ],
     "expression": "-sin(pi*(-a/2 + y/2))*cos(a - y)/(sin(a - y)**2 + sinh(x)**2) + sin(y)*cos(y)/(sin(y)**2 + sinh(x)**2)",
     "id": "multivariate_reference_0396",
     "multiplicity": 1,
     "normalization_note": "parameterized second singularity does not remove the first angular/polar singular germ",
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "target": [
       "0",
       "0"
@@ -6991,12 +7371,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The reciprocal positive radius diverges uniformly.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "1/Norm((x, y))",
+    "expression": "1/sqrt(x**2+y**2)",
     "id": "multivariate_reference_0423",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "1/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -7058,11 +7443,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "On the positive x-axis the nonvanishing coefficient multiplies the cosine of 1/x; the first term vanishes.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "2*(x + y)**1*sin(1/sqrt(x**2 + y**2)) + ((x + y)**2*cos(1/sqrt(\n    x**2 + y**2)) 2*x)/(x**2 + y**2)**(3/2)",
+    "expression": "2*(x+y)*sin(1/sqrt(x**2+y**2))+2*x*(x+y)**2*cos(1/sqrt(x**2+y**2))/(x**2+y**2)**Rational(3,2)",
     "id": "multivariate_reference_0427",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "2*(x + y)**1*sin(1/sqrt(x**2 + y**2)) + ((x + y)**2*cos(1/sqrt(\n    x**2 + y**2)) 2*x)/(x**2 + y**2)**(3/2)"
+    },
     "target": [
       "0",
       "0"
@@ -7376,7 +7766,8 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "For every fixed finite real z the positive denominator tends to zero.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
     "expression": "2/(sqrt(x**2 + y**2)*(x**2 + y**2 + z**2)**2)",
@@ -7385,6 +7776,9 @@
     "options": [
       "analytic"
     ],
+    "original_contract": {
+      "executable": false
+    },
     "real_parameters": [
       "z"
     ],
@@ -7400,12 +7794,21 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "oo/sign(z)**4",
+    "audit_note": "The real square root to the fourth power equals the square of the nonnegative radicand, including on the z=0 fiber.",
+    "executable": true,
+    "expected": "oo",
     "expected_kind": "value",
-    "expression": "2/(sqrt(x**2 + y**2)*sqrt(x**2 + y**2 + z**2)**4)",
+    "expression": "2/(sqrt(x**2+y**2)*(x**2+y**2+z**2)**2)",
     "id": "multivariate_reference_0447",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "oo/sign(z)**4",
+      "expression": "2/(sqrt(x**2 + y**2)*sqrt(x**2 + y**2 + z**2)**4)"
+    },
+    "real_parameters": [
+      "z"
+    ],
     "reference_note": "context-dependent expectation",
     "target": [
       "0",
@@ -8403,12 +8806,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "oo",
-    "expected_kind": "value",
-    "expression": "Abs(x)tan(y)**2",
+    "audit_note": "Along x=0 the value is zero; x=(y-pi/2)**2 gives limit one.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Abs(x)*tan(y)**2",
     "id": "multivariate_reference_0509",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "oo",
+      "expected_kind": "value",
+      "expression": "Abs(x)tan(y)**2"
+    },
     "target": [
       "0",
       "pi/2"
@@ -8927,12 +9336,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The exact derivative has size O(radius**0) and multiplies a vector tending to zero.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "D((x**3 - y**3)/(x**2 + y**2), y)*(x, y)",
+    "expression": "Tuple(x*diff((x**3-y**3)/(x**2+y**2),y),y*diff((x**3-y**3)/(x**2+y**2),y))",
     "id": "multivariate_reference_0542",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "D((x**3 - y**3)/(x**2 + y**2), y)*(x, y)"
+    },
     "target": [
       "0",
       "0"
@@ -9160,12 +9574,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The norm of the nonnegative squared distance is that squared distance.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Norm(((x - 1)**2 + (y + 1)**2))/sqrt((x - 1)**2 + (y + 1)**2)",
+    "expression": "((x-1)**2+(y+1)**2)/sqrt((x-1)**2+(y+1)**2)",
     "id": "multivariate_reference_0557",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm(((x - 1)**2 + (y + 1)**2))/sqrt((x - 1)**2 + (y + 1)**2)"
+    },
     "target": [
       "1",
       "-1"
@@ -9176,12 +9595,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "On the real line the scalar norm is absolute value.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Norm((x))",
+    "expression": "Abs(x)",
     "id": "multivariate_reference_0558",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x))"
+    },
     "target": [
       "0",
       "0"
@@ -9192,12 +9616,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator norm tends to two.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "Norm((x**2 + y, 3*y) - (2*x + y + 1, 3*y))/\n Norm((x, y) - (1, 2))",
+    "expression": "Abs(x**2-2*x-1)/sqrt((x-1)**2+(y-2)**2)",
     "id": "multivariate_reference_0559",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x**2 + y, 3*y) - (2*x + y + 1, 3*y))/\n Norm((x, y) - (1, 2))"
+    },
     "target": [
       "1",
       "2"
@@ -9208,12 +9637,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator norm tends to one.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "Norm((x**2 + y, 3*y) - (2*x + y, 3*y))/\n Norm((x, y) - (1, 2))",
+    "expression": "Abs(x**2-2*x)/sqrt((x-1)**2+(y-2)**2)",
     "id": "multivariate_reference_0560",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x**2 + y, 3*y) - (2*x + y, 3*y))/\n Norm((x, y) - (1, 2))"
+    },
     "target": [
       "1",
       "2"
@@ -9224,12 +9658,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The numerator norm tends to one.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "Norm((x**2 - 2*x, 0))/Norm((x, y) - (1, 2))",
+    "expression": "Abs(x**2-2*x)/sqrt((x-1)**2+(y-2)**2)",
     "id": "multivariate_reference_0561",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x**2 - 2*x, 0))/Norm((x, y) - (1, 2))"
+    },
     "target": [
       "1",
       "2"
@@ -9240,12 +9679,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The Euclidean norm is continuous.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Norm((x, y))",
+    "expression": "sqrt(x**2+y**2)",
     "id": "multivariate_reference_0562",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -9256,12 +9700,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The normalized components are bounded, and both scalar amplitudes tend to zero.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "Norm((x, y)) + (y**2*(x, y))/Norm((x, y))",
+    "expression": "Tuple(sqrt(x**2+y**2)+x*y**2/sqrt(x**2+y**2),sqrt(x**2+y**2)+y**3/sqrt(x**2+y**2))",
     "id": "multivariate_reference_0563",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x, y)) + (y**2*(x, y))/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -9272,12 +9721,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The squared Euclidean norm is a polynomial.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Norm((x, y))**2",
+    "expression": "x**2+y**2",
     "id": "multivariate_reference_0564",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x, y))**2"
+    },
     "target": [
       "0",
       "0"
@@ -9288,12 +9742,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Divide by sin(squared radius)/(squared radius), which tends to one.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Norm((x, y))**4/sin(Norm((x, y))**2)",
+    "expression": "(x**2+y**2)**2/sin(x**2+y**2)",
     "id": "multivariate_reference_0565",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x, y))**4/sin(Norm((x, y))**2)"
+    },
     "target": [
       "0",
       "0"
@@ -9304,12 +9763,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The target denominator is nonzero.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Norm((x, y))/Norm((x - 1, y - 1))",
+    "expression": "sqrt(x**2+y**2)/sqrt((x-1)**2+(y-1)**2)",
     "id": "multivariate_reference_0566",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x, y))/Norm((x - 1, y - 1))"
+    },
     "target": [
       "0",
       "0"
@@ -9320,12 +9784,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The two norms coincide on the punctured real approach.",
+    "executable": true,
     "expected": "1",
     "expected_kind": "value",
-    "expression": "Norm((x, y), 2)/sqrt(x**2 + y**2)",
+    "expression": "sqrt(x**2+y**2)/sqrt(x**2+y**2)",
     "id": "multivariate_reference_0567",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Norm((x, y), 2)/sqrt(x**2 + y**2)"
+    },
     "target": [
       "0",
       "0"
@@ -9336,11 +9805,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise(\n     (((1 + Abs(x*y))**(1/(x**2 + y**2)), \n         (x, y) != (0, 0)), \n       (1, (x, y) == (0, 0))))",
+    "expression": "Piecewise(((1+Abs(x*y))**(1/(x**2+y**2)), Or(Ne(x,0),Ne(y,0))),(1,True))",
     "id": "multivariate_reference_0568",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(\n     (((1 + Abs(x*y))**(1/(x**2 + y**2)), \n         (x, y) != (0, 0)), \n       (1, (x, y) == (0, 0))))"
+    },
     "target": [
       "0",
       "0"
@@ -9351,11 +9825,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise(\n     (((x**2*y**3)/((x**4 + y**6)*sqrt(x**2 + y**2)), \n         y != 0), (0, y == 0)))",
+    "expression": "Piecewise((x**2*y**3/((x**4+y**6)*sqrt(x**2+y**2)),Ne(y,0)),(0,True))",
     "id": "multivariate_reference_0569",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(\n     (((x**2*y**3)/((x**4 + y**6)*sqrt(x**2 + y**2)), \n         y != 0), (0, y == 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9366,12 +9845,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Piecewise(\n     (((x**3*y - y**3*x)/(x**2 + y**2), x < 0), \n       ((x**3*y - y**3*x)/(x**2 + y**2), x > 0)))",
+    "expression": "Piecewise(((x**3*y-y**3*x)/(x**2+y**2),x<0),((x**3*y-y**3*x)/(x**2+y**2),x>0))",
     "id": "multivariate_reference_0570",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(\n     (((x**3*y - y**3*x)/(x**2 + y**2), x < 0), \n       ((x**3*y - y**3*x)/(x**2 + y**2), x > 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9382,12 +9866,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Piecewise(\n     (((x**3*y - y**3*x)/(x**2 + y**2), x < 0), \n       ((x**3*y - y**3*x)/(x**2 + y**2), x > 0), \n       (0, x == 0)))",
+    "expression": "Piecewise(((x**3*y-y**3*x)/(x**2+y**2),x<0),((x**3*y-y**3*x)/(x**2+y**2),x>0),(0,True))",
     "id": "multivariate_reference_0571",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(\n     (((x**3*y - y**3*x)/(x**2 + y**2), x < 0), \n       ((x**3*y - y**3*x)/(x**2 + y**2), x > 0), \n       (0, x == 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9398,12 +9887,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Piecewise(\n     ((3*x**2*sin(1/x) - x*cos(1/x), x != 0), \n       (0, x == 0)))",
+    "expression": "Piecewise((3*x**2*sin(1/x)-x*cos(1/x),Ne(x,0)),(0,True))",
     "id": "multivariate_reference_0572",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(\n     ((3*x**2*sin(1/x) - x*cos(1/x), x != 0), \n       (0, x == 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9414,11 +9908,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise((((2*x*y**2)/(x**2 + y**4), \n         x > 0), (0, x <= 0)))",
+    "expression": "Piecewise((2*x*y**2/(x**2+y**4),x>0),(0,True))",
     "id": "multivariate_reference_0573",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise((((2*x*y**2)/(x**2 + y**4), \n         x > 0), (0, x <= 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9429,11 +9928,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise((((x**2*y)/(y - x), y != x), \n       (0, y == x)))",
+    "expression": "Piecewise((x**2*y/(y-x),Ne(y,x)),(0,True))",
     "id": "multivariate_reference_0574",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise((((x**2*y)/(y - x), y != x), \n       (0, y == x)))"
+    },
     "target": [
       "0",
       "0"
@@ -9444,11 +9948,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise((((x*y)/(x**2 + x*y + y**2), \n         x**2 + x*y + y**2 != 0), \n       (0, (x, y) == (0, 0))))",
+    "expression": "Piecewise((x*y/(x**2+x*y+y**2),Ne(x**2+x*y+y**2,0)),(0,And(Eq(x,0),Eq(y,0))))",
     "id": "multivariate_reference_0575",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise((((x*y)/(x**2 + x*y + y**2), \n         x**2 + x*y + y**2 != 0), \n       (0, (x, y) == (0, 0))))"
+    },
     "target": [
       "0",
       "0"
@@ -9459,11 +9968,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise(((1, y == 0), \n       (cos(x/y)*y, y != 0)))",
+    "expression": "Piecewise((1,Eq(y,0)),(y*cos(x/y),True))",
     "id": "multivariate_reference_0576",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((1, y == 0), \n       (cos(x/y)*y, y != 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9491,11 +10005,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise(((cos(x/y), x != 0 || \n           y != 0), (1, x == 0 || y == 0)))",
+    "expression": "Piecewise((cos(x/y),Or(Ne(x,0),Ne(y,0))),(1,True))",
     "id": "multivariate_reference_0578",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((cos(x/y), x != 0 || \n           y != 0), (1, x == 0 || y == 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9506,12 +10025,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "1",
     "expected_kind": "value",
-    "expression": "Piecewise(((sqrt(1 - x**2 - y**2), \n         x**2 + y**2 <= 1), (0, x**2 + y**2 > 1)))",
+    "expression": "Piecewise((sqrt(1-x**2-y**2),x**2+y**2<=1),(0,True))",
     "id": "multivariate_reference_0579",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((sqrt(1 - x**2 - y**2), \n         x**2 + y**2 <= 1), (0, x**2 + y**2 > 1)))"
+    },
     "target": [
       "0",
       "0"
@@ -9522,12 +10046,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Piecewise(((sqrt(1 - x**2 - y**2), \n         x**2 + y**2 <= 1), (0, x**2 + y**2 > 1)))",
+    "expression": "Piecewise((sqrt(1-x**2-y**2),x**2+y**2<=1),(0,True))",
     "id": "multivariate_reference_0580",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((sqrt(1 - x**2 - y**2), \n         x**2 + y**2 <= 1), (0, x**2 + y**2 > 1)))"
+    },
     "target": [
       "1",
       "1"
@@ -9538,11 +10067,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "Piecewise(((sqrt(Abs(x*y))/(x**2 + y**2), \n         (x, y) != 0), (0, x == y == 0)))",
+    "expression": "Piecewise((sqrt(Abs(x*y))/(x**2+y**2),Or(Ne(x,0),Ne(y,0))),(0,True))",
     "id": "multivariate_reference_0581",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((sqrt(Abs(x*y))/(x**2 + y**2), \n         (x, y) != 0), (0, x == y == 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9589,12 +10123,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Piecewise(((x*sin(1/y), y != 0), (0, y == 0)))",
+    "expression": "Piecewise((x*sin(1/y),Ne(y,0)),(0,True))",
     "id": "multivariate_reference_0584",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((x*sin(1/y), y != 0), (0, y == 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9605,12 +10144,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Piecewise(((x*y, y >= 0), \n       (x*y - x, y < 0)))",
+    "expression": "Piecewise((x*y,y>=0),(x*y-x,True))",
     "id": "multivariate_reference_0585",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((x*y, y >= 0), \n       (x*y - x, y < 0)))"
+    },
     "target": [
       "0",
       "0"
@@ -9621,12 +10165,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated branch relations without replacing the punctured approach by point substitution.",
+    "executable": true,
     "expected": "1",
     "expected_kind": "value",
-    "expression": "Piecewise(((x, x < y), (y, x >= y)))",
+    "expression": "Piecewise((x,x<y),(y,True))",
     "id": "multivariate_reference_0586",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Piecewise(((x, x < y), (y, x >= y)))"
+    },
     "target": [
       "1",
       "1"
@@ -12462,9 +13011,12 @@
   {
     "expected": "6",
     "expected_kind": "value",
-    "expression": "f2(x, y)",
+    "expression": "Piecewise((10, And(Eq(x, 2), Eq(y, 3))), (x*y, True))",
     "id": "multivariate_reference_0754",
     "multiplicity": 1,
+    "original_contract": {
+      "expression": "f2(x, y)"
+    },
     "target": [
       "2",
       "3"
@@ -12679,12 +13231,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "log(1 + (x**6 + y**6)/(x**2 + y**2)**1.999`)",
+    "expression": "log(1+(x**6+y**6)/(x**2+y**2)**1.999)",
     "id": "multivariate_reference_0767",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "log(1 + (x**6 + y**6)/(x**2 + y**2)**1.999`)"
+    },
     "target": [
       "0",
       "0"
@@ -13610,12 +14167,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "At the regular target sec(0)*tan(pi/4) is one, so the second component is pi/4.",
+    "executable": true,
     "expected": "(0, pi/4)",
     "expected_kind": "value",
-    "expression": "sec(x)*tan(y)*(x, y)",
+    "expression": "Tuple(x*sec(x)*tan(y),y*sec(x)*tan(y))",
     "id": "multivariate_reference_0821",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "sec(x)*tan(y)*(x, y)"
+    },
     "target": [
       "0",
       "pi/4"
@@ -14126,14 +14688,33 @@
     ]
   },
   {
-    "expected": "sin(z**2) + tan(z)/Abs(z)",
+    "audit_note": "The regular substitution requires both a nonzero norm and a finite tangent. The zero fiber and tangent-pole fibers have incompatible approaches.",
     "expected_kind": "value",
+    "expected_strata": [
+      {
+        "condition": "Ne(z,0) & Ne(cos(z),0)",
+        "status": "PROVED",
+        "value": "sin(z**2)+tan(z)/Abs(z)"
+      },
+      {
+        "condition": "Eq(z,0)",
+        "status": "DOES_NOT_EXIST"
+      },
+      {
+        "condition": "Eq(cos(z),0)",
+        "status": "DOES_NOT_EXIST"
+      }
+    ],
     "expression": "sin(x**2 + y**2 + z**2) + tan(x + y + z)/(Abs(x) + Abs(y) + Abs(z))",
     "id": "multivariate_reference_0852",
     "multiplicity": 2,
     "options": [
       "analytic"
     ],
+    "original_contract": {
+      "expected": "sin(z**2) + tan(z)/Abs(z)",
+      "expected_kind": "value"
+    },
     "target": [
       "0",
       "0"
@@ -14379,11 +14960,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "sin(x*y)**2/(\n sqrt(x**2 + y**2)*(x**2 + (x**2 + y**2)**1.5`)**2)",
+    "expression": "sin(x*y)**2/(sqrt(x**2+y**2)*(x**2+(x**2+y**2)**1.5)**2)",
     "id": "multivariate_reference_0867",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "sin(x*y)**2/(\n sqrt(x**2 + y**2)*(x**2 + (x**2 + y**2)**1.5`)**2)"
+    },
     "target": [
       "0",
       "0"
@@ -14411,11 +14997,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "sin(x*y)**2/(sqrt(x**2 + y**2)*(x**2 + y**2)**1.5`)",
+    "expression": "sin(x*y)**2/(x**2+y**2)**2.0",
     "id": "multivariate_reference_0869",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expression": "sin(x*y)**2/(sqrt(x**2 + y**2)*(x**2 + y**2)**1.5`)"
+    },
     "target": [
       "0",
       "0"
@@ -14542,12 +15133,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Sin(x*y) is bounded by |x*y|, which is of second radial order.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "sin(x*y)/Norm((x, y))",
+    "expression": "sin(x*y)/sqrt(x**2+y**2)",
     "id": "multivariate_reference_0877",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "sin(x*y)/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -15208,11 +15804,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The radial power multiplies a bounded cosine; inverse squared radius attains both sine extremal values.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "sqrt(x**2 + y**2) 2*(cos(1/(x**2 + y**2))*(x**2 + y**2)) - \n  sin(1/(x**2 + y**2))",
+    "expression": "2*(x**2+y**2)**Rational(3,2)*cos(1/(x**2+y**2))-sin(1/(x**2+y**2))",
     "id": "multivariate_reference_0916",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "sqrt(x**2 + y**2) 2*(cos(1/(x**2 + y**2))*(x**2 + y**2)) - \n  sin(1/(x**2 + y**2))"
+    },
     "target": [
       "0",
       "0"
@@ -15667,12 +16268,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The sine acts elementwise. Each coordinate is bounded in modulus by the vanishing tangent factor.",
+    "executable": true,
     "expected": "(0, 0)",
     "expected_kind": "value",
-    "expression": "tan(x*y)*sin(1/(x**2, y**2))",
+    "expression": "Tuple(tan(x*y)*sin(1/x**2),tan(x*y)*sin(1/y**2))",
     "id": "multivariate_reference_0943",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "tan(x*y)*sin(1/(x**2, y**2))"
+    },
     "target": [
       "0",
       "0"
@@ -16650,10 +17256,15 @@
     ]
   },
   {
-    "expected_kind": "unevaluated",
+    "audit_note": "On the cosecant domain x and y are nonzero, so sign(x**2*y)=sign(y). The remaining sinc reciprocal tends to one.",
+    "expected": "3",
+    "expected_kind": "value",
     "expression": "x**2*y*csc(x**2*y)*(3 + sign(y) - sign(x**2*y))",
     "id": "multivariate_reference_0999",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "unevaluated"
+    },
     "target": [
       "0",
       "0"
@@ -16886,12 +17497,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The radius dominates |x|, so the quotient is at most |x|.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "x**2/Norm((x, y))",
+    "expression": "x**2/sqrt(x**2+y**2)",
     "id": "multivariate_reference_1013",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "x**2/Norm((x, y))"
+    },
     "target": [
       "0",
       "0"
@@ -19879,12 +20495,18 @@
     ]
   },
   {
-    "executable": false,
-    "expected": "(Indeterminate, Indeterminate)",
-    "expected_kind": "value",
-    "expression": "(y, z)/Norm((y, z))",
+    "audit_note": "The coordinate-axis approaches give distinct normalized vectors.",
+    "executable": true,
+    "expected_kind": "dne",
+    "expression": "Tuple(y/sqrt(y**2+z**2),z/sqrt(y**2+z**2))",
     "id": "multivariate_reference_1189",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "(Indeterminate, Indeterminate)",
+      "expected_kind": "value",
+      "expression": "(y, z)/Norm((y, z))"
+    },
     "target": [
       "0",
       "0"
@@ -20846,12 +21468,17 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "Translated the source decimal into a Python inexact number. Radial order and attained rays determine the limit.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "-(x*(x**2 + y**2 + z**2)*cos(1/(x**2 + y**2 + z**2)**0.5`))",
+    "expression": "-x*(x**2+y**2+z**2)*cos(1/(x**2+y**2+z**2)**0.5)",
     "id": "multivariate_reference_1242",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "-(x*(x**2 + y**2 + z**2)*cos(1/(x**2 + y**2 + z**2)**0.5`))"
+    },
     "target": [
       "0",
       "0",
@@ -21925,11 +22552,16 @@
     ]
   },
   {
-    "executable": false,
+    "audit_note": "The factor exp of the radius tends to one and the normalized x coordinate has distinct axis values.",
+    "executable": true,
     "expected_kind": "dne",
-    "expression": "x/(E**Norm((x, y, z))*Norm((x, y, z)))",
+    "expression": "x/(exp(sqrt(x**2+y**2+z**2))*sqrt(x**2+y**2+z**2))",
     "id": "multivariate_reference_1299",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "x/(E**Norm((x, y, z))*Norm((x, y, z)))"
+    },
     "target": [
       "0",
       "0",

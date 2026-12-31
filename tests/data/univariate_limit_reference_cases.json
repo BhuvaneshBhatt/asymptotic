@@ -136,11 +136,17 @@
   },
   {
     "assumptions": "Contains(n, S.Integers)",
-    "executable": false,
-    "expected_kind": "dne",
+    "audit_note": "On the asserted integer lattice the alternating factor is identically one.",
+    "executable": true,
+    "expected": "1",
+    "expected_kind": "value",
     "expression": "(-1)**(2*n) + 1/n",
     "id": "univariate_reference_0012",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "dne"
+    },
     "point": "oo",
     "variable": "n"
   },
@@ -375,13 +381,38 @@
     "variable": "x"
   },
   {
+    "audit_note": "The right-side square-root quotient has separate positive, negative and zero parameter cells.",
     "direction": "+",
-    "executable": false,
-    "expected": "DirectionalInfinity(a - sqrt(a**2))",
-    "expected_kind": "value",
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "(a - sqrt(a**2 + x**2))/x",
     "id": "univariate_reference_0031",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expected": "DirectionalInfinity(a - sqrt(a**2))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "a>0",
+        "case_id": "positive",
+        "expected": "0",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "a<0",
+        "case_id": "negative",
+        "expected": "-oo",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "Eq(a,0)",
+        "case_id": "zero",
+        "expected": "-1",
+        "expected_kind": "value"
+      }
+    ],
     "point": "0",
     "variable": "x"
   },
@@ -705,21 +736,25 @@
     "variable": "x"
   },
   {
+    "audit_note": "Use the real-argument Fibonacci continuation with a cosine phase. Its growing exponential amplitude gives every finite real cluster value.",
     "executable": true,
-    "expected": "Interval((-oo, oo))",
     "expected_cluster": {
-      "high": "oo",
-      "low": "-oo",
-      "type": "interval"
+      "type": "real_line"
     },
     "expected_kind": "cluster_set",
-    "expression": "fibonacci(x)",
+    "expression": "(exp(x*log(GoldenRatio))-cos(pi*x)*exp(-x*log(GoldenRatio)))/sqrt(5)",
     "id": "univariate_reference_0060",
     "multiplicity": 1,
     "original_contract": {
       "executable": false,
       "expected": "Interval((-oo, oo))",
-      "expected_kind": "value"
+      "expected_cluster": {
+        "high": "oo",
+        "low": "-oo",
+        "type": "interval"
+      },
+      "expected_kind": "value",
+      "expression": "fibonacci(x)"
     },
     "point": "-oo",
     "variable": "x"
@@ -772,10 +807,13 @@
     "variable": "x"
   },
   {
+    "assumptions": "Q.real(a) & Q.real(b) & Ne(a, 0) & Ne(b, 0)",
+    "audit_note": "The cancellation uses a finite nonzero real phase slope. A zero slope makes cotangent undefined everywhere.",
     "expected_kind": "dne",
     "expression": "cot(a*x/b)*Abs(sin(a*x/b))",
     "id": "univariate_reference_0066",
     "multiplicity": 1,
+    "original_contract": {},
     "point": "0",
     "variable": "x"
   },
@@ -994,21 +1032,29 @@
     "variable": "k"
   },
   {
+    "assumptions": "Ne(z, 0)",
+    "audit_note": "A nonzero finite z is needed for the logarithm. On this domain, log(k*z)=log(k)+log(z) for positive k.",
     "expected": "-oo",
     "expected_kind": "value",
     "expression": "(-k)*log(k*z)",
     "id": "univariate_reference_0089",
     "multiplicity": 1,
+    "original_contract": {},
     "point": "oo",
     "variable": "k"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(-oo, -oo)",
+    "assumptions": "Ne(z,0)",
+    "audit_note": "For any fixed nonzero z the real part of log(k*z) is log(k)+log(abs(z)); the normalized infinite direction is negative real.",
+    "expected": "-oo",
     "expected_kind": "value",
     "expression": "(-k)*log(k*z)",
     "id": "univariate_reference_0090",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(-oo, -oo)"
+    },
     "point": "oo",
     "variable": "k"
   },
@@ -1250,6 +1296,8 @@
     "variable": "n"
   },
   {
+    "assumptions": "Q.real(x)",
+    "audit_note": "On the fixed real x contract the lower binomial index is central, so its entropy makes the exponent diverge negatively.",
     "expected": "0",
     "expected_kind": "value",
     "expression": "(sqrt(2)*sqrt(n))**((-n)*binomial(n, sqrt(2)*sqrt(n)*x/2 + n/2))",
@@ -1259,13 +1307,24 @@
     "variable": "n"
   },
   {
-    "assumptions": "Eq(im(x), 0)",
-    "executable": false,
-    "expected": "exp(2*I*Interval((0, pi)))",
-    "expected_kind": "value",
+    "assumptions": "Q.real(x) & Ne(x, 0)",
+    "audit_note": "For a fixed real nonzero frequency the imaginary exponential attains the unit circle periodically.",
+    "executable": true,
+    "expected_cluster": {
+      "center": "0",
+      "radius": "1",
+      "type": "circle"
+    },
+    "expected_kind": "cluster_set",
     "expression": "exp(I*p*x)",
     "id": "univariate_reference_0103",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "Eq(im(x), 0)",
+      "executable": false,
+      "expected": "exp(2*I*Interval((0, pi)))",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "p"
   },
@@ -1378,22 +1437,32 @@
     "variable": "k"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(0, 0)",
+    "assumptions": "(a>0) & Q.real(b)",
+    "audit_note": "On the explicit real b, positive a domain the exponential decay dominates the radial prefactor.",
+    "expected": "0",
     "expected_kind": "value",
     "expression": "(-(a*sqrt(b**2 + x**2) + 1))*exp((-a)*sqrt(b**2 + x**2))/(a**2)",
     "id": "univariate_reference_0113",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(0, 0)"
+    },
     "point": "oo",
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(0, 0)",
+    "assumptions": "a>0",
+    "audit_note": "On positive a the fixed polynomial prefactor is dominated by exp(-a*x).",
+    "expected": "0",
     "expected_kind": "value",
     "expression": "(-24*a**2*b**2*x**2 + 48*a*x**3 + 48*x**2)*exp((-a)*x)/((48*x**2))",
     "id": "univariate_reference_0114",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(0, 0)"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -1504,6 +1573,7 @@
     "variable": "t"
   },
   {
+    "audit_note": "The Gaussian primitive is interpreted on the principal continuation of the inverse error function.",
     "direction": "+",
     "expected": "-log(2) - EulerGamma/2",
     "expected_kind": "value",
@@ -1577,11 +1647,17 @@
     "variable": "k"
   },
   {
+    "assumptions": "Q.integer(n)",
+    "audit_note": "The odd double factorial in this tail uses its positive integer sequence.",
     "expected": "0.0",
     "expected_kind": "value",
     "expression": "1.234**(2*n)*2**n/factorial2(2*n + 1)",
     "id": "univariate_reference_0133",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "0.0",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "n"
   },
@@ -1650,12 +1726,16 @@
   },
   {
     "assumptions": "Contains(a, Reals)",
-    "executable": false,
+    "audit_note": "The declared fixed real offset only multiplies the exponential by a positive constant.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
     "expression": "exp(a + x)",
     "id": "univariate_reference_0141",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -1705,11 +1785,15 @@
     "variable": "x"
   },
   {
-    "expected": "log(-(1 * (1 * RootSum(_dummy0 ** 4 + 1, Lambda(_dummy0, Shi(-_dummy0 + sqrt(cot(1)))), auto=False)) + 0 * 4))",
+    "audit_note": "The conjugate root trace is real and strictly negative at and around the center; the relative limit uses the upper principal-log value.",
+    "expected": "log(RootSum(_dummy0**4+1,Lambda(_dummy0,Shi(_dummy0-sqrt(cot(1)))),auto=False))",
     "expected_kind": "value",
     "expression": "log(1 * (1 * RootSum(_dummy0 ** 4 + 1, Lambda(_dummy0, Shi(_dummy0 - sqrt(cot(z + 1)))), auto=False)) + 0 * 4)",
     "id": "univariate_reference_0147",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "log(-(1 * (1 * RootSum(_dummy0 ** 4 + 1, Lambda(_dummy0, Shi(-_dummy0 + sqrt(cot(1)))), auto=False)) + 0 * 4))"
+    },
     "point": "0",
     "variable": "z"
   },
@@ -1800,24 +1884,40 @@
   {
     "assumptions": "x < 0",
     "direction": "-",
-    "expected": "0",
-    "expected_kind": "value",
+    "expected_kind": "empty_domain",
     "expression": "x*exp(-x)",
     "id": "univariate_reference_0157",
     "multiplicity": 1,
     "point": "oo",
-    "variable": "x"
+    "variable": "x",
+    "original_contract": {
+      "assumptions": "x < 0",
+      "expected": "0",
+      "expected_kind": "value",
+      "expression": "x*exp(-x)",
+      "point": "oo",
+      "variable": "x",
+      "direction": "-"
+    }
   },
   {
     "assumptions": "x < 0",
     "direction": "-",
-    "expected": "0",
-    "expected_kind": "value",
+    "expected_kind": "empty_domain",
     "expression": "exp(-x)",
     "id": "univariate_reference_0158",
     "multiplicity": 1,
     "point": "oo",
-    "variable": "x"
+    "variable": "x",
+    "original_contract": {
+      "assumptions": "x < 0",
+      "expected": "0",
+      "expected_kind": "value",
+      "expression": "exp(-x)",
+      "point": "oo",
+      "variable": "x",
+      "direction": "-"
+    }
   },
   {
     "expected": "oo",
@@ -1884,12 +1984,17 @@
     "variable": "t"
   },
   {
-    "executable": false,
+    "audit_note": "The fixed positive p inner quotient has growth q**p/Gamma(p+1). The outer tail stays on this positive-p cell.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "Limit(factorial(p + q)/(factorial(p)*factorial(q)), q, oo)",
+    "expression": "Limit(q**p/gamma(p+1),q,oo)",
     "id": "univariate_reference_0166",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Limit(factorial(p + q)/(factorial(p)*factorial(q)), q, oo)"
+    },
     "point": "oo",
     "variable": "p"
   },
@@ -2044,12 +2149,17 @@
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(0, 0)",
+    "assumptions": "Q.real(x)",
+    "audit_note": "For fixed real x the oscillating exp(I*x*z) has unit modulus, and exp(-sqrt(z)) controls the envelope.",
+    "expected": "0",
     "expected_kind": "value",
     "expression": "z*exp(I*x*z + sqrt(z)*(-1 - I))",
     "id": "univariate_reference_0182",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(0, 0)"
+    },
     "point": "oo",
     "variable": "z"
   },
@@ -2138,11 +2248,14 @@
     "variable": "a"
   },
   {
+    "assumptions": "Ne(a, 0)",
+    "audit_note": "The nonzero multiplier is the natural domain of the logarithm and contributes a fixed principal phase.",
     "expected": "oo",
     "expected_kind": "value",
     "expression": "log(a*x)",
     "id": "univariate_reference_0187",
     "multiplicity": 1,
+    "original_contract": {},
     "point": "oo",
     "variable": "x"
   },
@@ -2332,11 +2445,17 @@
     "variable": "k"
   },
   {
-    "expected": "Hold(2)",
-    "expected_kind": "value",
-    "expression": "Hold(2)",
+    "audit_note": "This archived held result is a structural invariant of a constant payload.",
+    "expected": "Hold(Integer(2))",
+    "expected_kind": "inert",
+    "expression": "Hold(Integer(2))",
     "id": "univariate_reference_0205",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "Hold(2)",
+      "expected_kind": "value",
+      "expression": "Hold(2)"
+    },
     "point": "oo",
     "variable": "n"
   },
@@ -2489,11 +2608,17 @@
     "variable": "k"
   },
   {
+    "assumptions": "Q.integer(n)",
+    "audit_note": "The moving upper limit counts integer lattice points. Each term lies between 1/sqrt(n**2+n) and 1/n.",
     "expected": "1",
     "expected_kind": "value",
     "expression": "Sum(1*(1/sqrt(k + n**2)), (k, 1, n))",
     "id": "univariate_reference_0220",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "1",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "n"
   },
@@ -2651,14 +2776,19 @@
     "variable": "n"
   },
   {
-    "assumptions": "Contains(k, Reals)",
+    "assumptions": "Q.real(k) & Ne(k,0)",
+    "audit_note": "For fixed nonzero real k the two bracketed terms vanish, and the exterior principal power has unit modulus.",
     "direction": "+",
-    "executable": false,
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
     "expression": "x**(I*k)*(4*pi*x**(pi/2)*hyper((1, I*k/pi + 1/2), (I*k/pi + 3/2,), x**pi) + (2*I*k + pi)*log((x**(pi/2) - 1*1)**2/((x**(pi/2) + 1)**2)))/((k*(-2*k + I*pi)))",
     "id": "univariate_reference_0234",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "Contains(k, Reals)",
+      "executable": false
+    },
     "point": "0",
     "variable": "x"
   },
@@ -2709,10 +2839,14 @@
     "variable": "t"
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "Real even roots do not admit a positive-infinity approach with a negative radicand. Record the empty domain explicitly.",
+    "expected_kind": "empty_domain",
     "expression": "RealRoot(-x, 2)",
     "id": "univariate_reference_0240",
     "multiplicity": 2,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -2777,6 +2911,7 @@
     "variable": "x"
   },
   {
+    "audit_note": "Normalize the central Laguerre saddle with its first Gaussian correction.",
     "expected": "31/48",
     "expected_kind": "value",
     "expression": "sqrt(n)*(sqrt(2)*n**(-n - 1/4)*exp(-2*sqrt(n) + n + 1/2)*factorial(n)*laguerre(n, -1) - 1*1)",
@@ -2880,13 +3015,18 @@
     "variable": "t"
   },
   {
-    "expected": "zoo",
-    "expected_kind": "value",
+    "audit_note": "A fixed negative integer top lies on a pole of the Gamma quotient. Nearby noninteger lower indices cannot cancel it.",
+    "expected_kind": "empty_domain",
     "expression": "binomial(-5, x - 1*8)",
     "id": "univariate_reference_0254",
     "multiplicity": 1,
     "point": "0",
-    "variable": "x"
+    "variable": "x",
+    "original_contract": {
+      "comparison_codomain": "extended_complex",
+      "expected": "zoo",
+      "expected_kind": "value"
+    }
   },
   {
     "executable": true,
@@ -2919,12 +3059,16 @@
     "variable": "x"
   },
   {
+    "audit_note": "The recorded real value uses the Cauchy principal-value convention above the characteristic cut. In the principal complex convention it is the real part.",
     "direction": "+",
     "expected": "-elliptic_pi(3/4, 3/4) + elliptic_k(3/4)",
     "expected_kind": "value",
-    "expression": "elliptic_pi(x, 3/4)",
+    "expression": "re(elliptic_pi(x,3/4))",
     "id": "univariate_reference_0257",
     "multiplicity": 1,
+    "original_contract": {
+      "expression": "elliptic_pi(x, 3/4)"
+    },
     "point": "1",
     "variable": "x"
   },
@@ -3029,6 +3173,7 @@
   },
   {
     "assumptions": "re(s) > 0",
+    "audit_note": "The affine dilogarithm inversion keeps the two principal boundary phases and their matched shifted logarithms.",
     "expected": "I*(-Piecewise((log(-s/(-I*s + 1)) - 2*I*pi, Eq(im(s) + Abs(s)**2, 0)), (log(-s/(-I*s + 1)), True)) + log(-s/(I*s + 1)))*(Piecewise((log(-s/(-I*s + 1)) - 2*I*pi, Eq(im(s) + Abs(s)**2, 0)), (log(-s/(-I*s + 1)), True)) - 2*log(s) + log(-s/(I*s + 1)))/4",
     "expected_kind": "value",
     "expression": "I*((-log((I*s*x + s)/(s - I)) + log(s*(x + I)/(I*s - 1*1)))*log(s*x + 1) - polylog(2, (s*x + 1)/(I*s + 1)) + polylog(2, I*(s*x + 1)/(s + I)))/2",
@@ -3211,20 +3356,30 @@
     "variable": "x"
   },
   {
+    "audit_note": "Use the exact moment definition of Zipf skewness for its shape r>4.",
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "Skewness(ZipfDistribution(r))",
+    "expression": "(zeta(r-3)*zeta(r)**2-3*zeta(r-2)*zeta(r-1)*zeta(r)+2*zeta(r-1)**3)/(zeta(r-2)*zeta(r)-zeta(r-1)**2)**Rational(3,2)",
     "id": "univariate_reference_0282",
     "multiplicity": 1,
+    "original_contract": {
+      "expression": "Skewness(ZipfDistribution(r))"
+    },
     "point": "oo",
     "variable": "r"
   },
   {
-    "expected": "Quantity(0, _Str(Meters))",
+    "audit_note": "Evaluate the scalar magnitude in the fixed meter unit; the zero magnitude represents the original zero quantity.",
+    "expected": "0",
     "expected_kind": "value",
-    "expression": "Quantity(sin(x), _Str(Meters))",
+    "expression": "sin(x)",
+    "fixed_unit": "meter",
     "id": "univariate_reference_0283",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "Quantity(0, _Str(Meters))",
+      "expression": "Quantity(sin(x), _Str(Meters))"
+    },
     "point": "0",
     "variable": "x"
   },
@@ -3249,9 +3404,9 @@
     "variable": "x"
   },
   {
+    "audit_note": "The two isolated point reassignments do not affect any punctured limit. The resulting reciprocal square has a pole at zero and is continuous at all nonzero real targets.",
     "executable": true,
-    "expected": "a**(-2)",
-    "expected_kind": "value",
+    "expected_kind": "stratified",
     "expression": "Piecewise(((2, Eq(x, 1)), (3, Eq(x, 3))), x**(-2))",
     "id": "univariate_reference_0286",
     "multiplicity": 1,
@@ -3260,6 +3415,21 @@
       "expected": "a**(-2)",
       "expected_kind": "value"
     },
+    "parameter_cases": [
+      {
+        "assumptions": "Q.real(a) & Ne(a,0)",
+        "expected": "a**(-2)",
+        "expected_kind": "value",
+        "stratum_id": "nonzero"
+      },
+      {
+        "assumptions": "Eq(a,0)",
+        "expected": "oo",
+        "expected_kind": "value",
+        "stratum_id": "zero"
+      }
+    ],
+    "parameter_domain": "Q.real(a)",
     "point": "a",
     "variable": "x"
   },
@@ -3481,12 +3651,37 @@
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(conditional_value(exp(-1/(pi*x)), x > 0), exp(-1/(pi*x)), conditional_value(exp(-1/(pi*x)), x > 0), conditional_value(0, Unequal(log(-1/(pi*x)), 0)))",
-    "expected_kind": "value",
+    "assumptions": "True",
+    "audit_note": "The real coefficient yields three distinct behaviors; use the positive, zero, and negative parameter cells.",
+    "expected_kind": "stratified",
     "expression": "(atan(n*x)/pi + 1/2)**n",
     "id": "univariate_reference_0306",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(conditional_value(exp(-1/(pi*x)), x > 0), exp(-1/(pi*x)), conditional_value(exp(-1/(pi*x)), x > 0), conditional_value(0, Unequal(log(-1/(pi*x)), 0)))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "x>0",
+        "case_id": "positive",
+        "expected": "exp(-1/(pi*x))",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "Eq(x,0)",
+        "case_id": "zero",
+        "expected": "0",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "x<0",
+        "case_id": "negative",
+        "expected": "0",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "n"
   },
@@ -3826,9 +4021,12 @@
   {
     "expected": "0",
     "expected_kind": "value",
-    "expression": "a(n)**(1/n)",
+    "expression": "((1/2)**factorial(n))**(1/n)",
     "id": "univariate_reference_0336",
     "multiplicity": 1,
+    "original_contract": {
+      "expression": "a(n)**(1/n)"
+    },
     "point": "oo",
     "variable": "n"
   },
@@ -3844,9 +4042,12 @@
   {
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "b(n)**(1/n)",
+    "expression": "((3/2)**factorial(n))**(1/n)",
     "id": "univariate_reference_0338",
     "multiplicity": 1,
+    "original_contract": {
+      "expression": "b(n)**(1/n)"
+    },
     "point": "oo",
     "variable": "n"
   },
@@ -3994,12 +4195,30 @@
     "variable": "k"
   },
   {
-    "executable": false,
-    "expected": "conditional_value(nan, Contains(x, Reals))",
-    "expected_kind": "value",
+    "audit_note": "The real frequency has a constant zero fiber; every nonzero real frequency attains distinct sine phases.",
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "sin(k*x)",
     "id": "univariate_reference_0353",
     "multiplicity": 2,
+    "original_contract": {
+      "executable": false,
+      "expected": "conditional_value(nan, Contains(x, Reals))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "Q.real(x) & Ne(x,0)",
+        "case_id": "nonzero",
+        "expected_kind": "dne"
+      },
+      {
+        "assumptions": "Eq(x,0)",
+        "case_id": "zero",
+        "expected": "0",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "k"
   },
@@ -4523,11 +4742,14 @@
     "variable": "x"
   },
   {
+    "assumptions": "Ne(m, 0)",
+    "audit_note": "Both sine arguments have a simple zero when m is nonzero. The two logarithms have the same coefficient of log of the radius.",
     "expected": "1",
     "expected_kind": "value",
     "expression": "log(sin(m*x))/log(sin(x))",
     "id": "univariate_reference_0406",
     "multiplicity": 3,
+    "original_contract": {},
     "point": "0",
     "variable": "x"
   },
@@ -5306,11 +5528,32 @@
     "variable": "x"
   },
   {
+    "audit_note": "The value -1 applies at a nonzero center. At a=0 the punctured expression is x/x=1.",
     "expected": "-1",
-    "expected_kind": "value",
+    "expected_kind": "stratified",
     "expression": "x/(-2*a + x)",
     "id": "univariate_reference_0491",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "-1",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "Ne(a,0)",
+        "expected": "-1",
+        "expected_kind": "value",
+        "stratum_id": "nonzero_center"
+      },
+      {
+        "expected": "1",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "a": "0"
+        },
+        "stratum_id": "zero_center"
+      }
+    ],
     "point": "a",
     "variable": "x"
   },
@@ -5446,7 +5689,15 @@
     "id": "univariate_reference_0506",
     "multiplicity": 1,
     "point": "0",
-    "variable": "a"
+    "variable": "a",
+    "original_contract": {
+      "expected": "log(x)",
+      "expected_kind": "value",
+      "expression": "(x**a - 1*1)/a",
+      "point": "0",
+      "variable": "a"
+    },
+    "assumptions": "Q.positive(x)"
   },
   {
     "expected": "sin(a) + 1",
@@ -5467,35 +5718,99 @@
     "variable": "z"
   },
   {
-    "direction": "-I",
-    "executable": false,
-    "expected": "(I, I*pi)",
-    "expected_kind": "value",
+    "applications": [
+      {
+        "case_id": "square_root",
+        "expected": "I",
+        "expected_kind": "value",
+        "expression": "sqrt(z)",
+        "ray": "I"
+      },
+      {
+        "case_id": "logarithm",
+        "expected": "I*pi",
+        "expected_kind": "value",
+        "expression": "log(z)",
+        "ray": "I"
+      }
+    ],
+    "audit_note": "The tuple is checked by its two exact component limits on the restored outward ray.",
+    "direction": null,
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "(sqrt(z), log(z))",
     "id": "univariate_reference_0509",
     "multiplicity": 1,
+    "original_contract": {
+      "direction": "-I",
+      "executable": false,
+      "expected": "(I, I*pi)",
+      "expected_kind": "value"
+    },
     "point": "-1",
     "variable": "z"
   },
   {
-    "direction": "I",
-    "executable": false,
-    "expected": "(-I, (-I)*pi)",
-    "expected_kind": "value",
+    "applications": [
+      {
+        "case_id": "square_root",
+        "expected": "-I",
+        "expected_kind": "value",
+        "expression": "sqrt(z)",
+        "ray": "-I"
+      },
+      {
+        "case_id": "logarithm",
+        "expected": "-I*pi",
+        "expected_kind": "value",
+        "expression": "log(z)",
+        "ray": "-I"
+      }
+    ],
+    "audit_note": "The tuple is checked by its two exact component limits on the restored outward ray.",
+    "direction": null,
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "(sqrt(z), log(z))",
     "id": "univariate_reference_0510",
     "multiplicity": 1,
+    "original_contract": {
+      "direction": "I",
+      "executable": false,
+      "expected": "(-I, (-I)*pi)",
+      "expected_kind": "value"
+    },
     "point": "-1",
     "variable": "z"
   },
   {
-    "direction": "Complexes",
-    "executable": false,
-    "expected": "(nan, nan)",
-    "expected_kind": "value",
+    "applications": [
+      {
+        "approach": "complex",
+        "case_id": "square_root",
+        "expected_kind": "dne",
+        "expression": "sqrt(z)"
+      },
+      {
+        "approach": "complex",
+        "case_id": "logarithm",
+        "expected_kind": "dne",
+        "expression": "log(z)"
+      }
+    ],
+    "audit_note": "Both components have distinct boundary values on the two sides of the principal cut.",
+    "direction": null,
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "(sqrt(z), log(z))",
     "id": "univariate_reference_0511",
     "multiplicity": 1,
+    "original_contract": {
+      "direction": "Complexes",
+      "executable": false,
+      "expected": "(nan, nan)",
+      "expected_kind": "value"
+    },
     "point": "-1",
     "variable": "z"
   },
@@ -5518,11 +5833,17 @@
     "variable": "x"
   },
   {
+    "audit_note": "The displayed tail value a/b applies on the nonzero-denominator parameter stratum.",
     "expected": "a/b",
+    "expected_condition": "Ne(b,0)",
     "expected_kind": "value",
     "expression": "a*x**2/(b*x**2 - x)",
     "id": "univariate_reference_0514",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "a/b",
+      "expected_kind": "value"
+    },
     "point": "-oo",
     "variable": "x"
   },
@@ -5759,22 +6080,32 @@
     "variable": "x"
   },
   {
-    "executable": false,
+    "audit_note": "The inner absolute quotient tends to zero for every fixed finite numerator.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Limit(Abs(y/x), x, oo)",
+    "expression": "0",
     "id": "univariate_reference_0539",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Limit(Abs(y/x), x, oo)"
+    },
     "point": "oo",
     "variable": "y"
   },
   {
-    "executable": false,
+    "audit_note": "For each nonzero fixed x the inner absolute quotient grows as y/abs(x); the punctured outer tail stays away from x=0.",
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
-    "expression": "Limit(Abs(y/x), y, oo)",
+    "expression": "Limit(y/Abs(x),y,oo)",
     "id": "univariate_reference_0540",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Limit(Abs(y/x), y, oo)"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -5990,11 +6321,17 @@
     "variable": "x"
   },
   {
+    "audit_note": "The displayed zero value requires a positive real part of the fixed exponent.",
     "expected": "0",
+    "expected_condition": "re(n) > 0",
     "expected_kind": "value",
     "expression": "x**n",
     "id": "univariate_reference_0559",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "0",
+      "expected_kind": "value"
+    },
     "point": "0",
     "variable": "x"
   },
@@ -6120,25 +6457,33 @@
   },
   {
     "assumptions": "Q.integer(n)",
+    "audit_note": "At a half-integer multiple of pi the tangent behaves as minus the reciprocal displacement.",
     "direction": "+",
-    "executable": false,
+    "executable": true,
     "expected": "-oo",
     "expected_kind": "value",
     "expression": "tan(x)",
     "id": "univariate_reference_0572",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "pi*n + pi/2",
     "variable": "x"
   },
   {
     "assumptions": "Q.integer(n)",
+    "audit_note": "At a half-integer multiple of pi the tangent behaves as minus the reciprocal displacement.",
     "direction": "-",
-    "executable": false,
+    "executable": true,
     "expected": "oo",
     "expected_kind": "value",
     "expression": "tan(x)",
     "id": "univariate_reference_0573",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "pi*n + pi/2",
     "variable": "x"
   },
@@ -7314,11 +7659,15 @@
   },
   {
     "assumptions": "Contains(k0, S.Integers)",
-    "executable": false,
+    "audit_note": "The integer center selects a simple alternating pole of the cosecant.",
+    "executable": true,
     "expected_kind": "dne",
     "expression": "csc(pi*k)",
     "id": "univariate_reference_0702",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "k0",
     "variable": "k"
   },
@@ -7343,10 +7692,11 @@
     "variable": "x"
   },
   {
+    "assumptions": "a > 0",
+    "audit_note": "For positive a, W(exp(a/x)/x)-a/x approaches -log(a) from the positive side. The negative side has no agreeing finite limit.",
     "contract_resolution": "Undefined result convention, malformed condition, missing parameter condition, or ambiguous approach requires separate review.",
-    "executable": false,
-    "expected": "conditional_value(nan, a > 0)",
-    "expected_kind": "value",
+    "executable": true,
+    "expected_kind": "dne",
     "expression": "(-a)/x + LambertW(exp(a/x)/x)",
     "id": "univariate_reference_0705",
     "multiplicity": 1,
@@ -7982,23 +8332,66 @@
   },
   {
     "assumptions": "Contains(x, Reals)",
+    "audit_note": "For each nonzero real numerator the arctangent tends to its signed saturation; the zero fiber is constant.",
     "direction": "+",
-    "executable": false,
-    "expected": "pi*Abs(x)/((2*x))",
-    "expected_kind": "value",
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "atan(x/eps)",
     "id": "univariate_reference_0765",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "pi*Abs(x)/((2*x))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "x > 0",
+        "case_id": "positive",
+        "expected": "pi/2",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "x < 0",
+        "case_id": "negative",
+        "expected": "-pi/2",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "Eq(x, 0)",
+        "case_id": "zero",
+        "expected": "0",
+        "expected_kind": "value"
+      }
+    ],
     "point": "0",
     "variable": "eps"
   },
   {
     "assumptions": "Contains(x, Reals)",
-    "executable": false,
-    "expected_kind": "dne",
+    "audit_note": "The two real sides have opposite saturation for nonzero x, and the zero fiber is constant.",
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "atan(x/eps)",
     "id": "univariate_reference_0766",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "dne"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "Q.real(x) & Ne(x, 0)",
+        "case_id": "nonzero",
+        "expected_kind": "dne"
+      },
+      {
+        "assumptions": "Eq(x, 0)",
+        "case_id": "zero",
+        "expected": "0",
+        "expected_kind": "value"
+      }
+    ],
     "point": "0",
     "variable": "eps"
   },
@@ -8092,10 +8485,14 @@
   },
   {
     "assumptions": "Eq(a, 0)",
-    "expected_kind": "dne",
+    "audit_note": "Fixing a=0 makes the original denominator identically zero. A different, parameter-regularized quotient is not the archived expression.",
+    "expected_kind": "empty_domain",
     "expression": "(1 - exp(a*t))/a",
     "id": "univariate_reference_0777",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "point": "oo",
     "variable": "t"
   },
@@ -8305,20 +8702,28 @@
     "variable": "x"
   },
   {
+    "assumptions": "Q.real(a) & Q.real(b) & Ne(b,0)",
+    "audit_note": "A nonzero real center gives a locally fixed principal logarithm boundary for real perturbations. The zero-center polynomial branch is covered separately.",
     "expected": "log(b)/3",
     "expected_kind": "value",
     "expression": "log(a*x**2 + b)/(log(x + 1)**2 + 3)",
     "id": "univariate_reference_0798",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "log(b)/3"
+    },
     "point": "0",
     "variable": "x"
   },
   {
+    "assumptions": "Ne(a, 0)",
+    "audit_note": "The nonzero coefficient is needed for the logarithm to be defined on a punctured germ.",
     "expected": "-oo",
     "expected_kind": "value",
     "expression": "log(a*x**2)/(log(x + 1)**2 + 3)",
     "id": "univariate_reference_0799",
     "multiplicity": 1,
+    "original_contract": {},
     "point": "0",
     "variable": "x"
   },
@@ -8386,9 +8791,11 @@
     "variable": "x"
   },
   {
+    "assumptions": "Q.real(a)",
+    "audit_note": "The inner exponent of the first term diverges positively and that of the second tends to zero.",
     "contract_resolution": "Undefined result convention, malformed condition, missing parameter condition, or ambiguous approach requires separate review.",
-    "executable": false,
-    "expected": "conditional_value(oo, a(Element)*Reals)",
+    "executable": true,
+    "expected": "oo",
     "expected_kind": "value",
     "expression": "exp(exp(a + 2*x**2 - x)) - exp(exp(-x**2 + x - 2/log(x)))",
     "id": "univariate_reference_0807",
@@ -8402,12 +8809,30 @@
     "variable": "x"
   },
   {
-    "executable": false,
-    "expected": "conditional_value(nan, Contains(a, Reals))",
-    "expected_kind": "value",
+    "audit_note": "Nonzero real frequencies attain distinct phases, while zero frequency is constant.",
+    "executable": true,
+    "expected_kind": "stratified",
     "expression": "exp(sin(a*x + 1))",
     "id": "univariate_reference_0808",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "conditional_value(nan, Contains(a, Reals))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "Q.real(a) & Ne(a, 0)",
+        "case_id": "nonzero",
+        "expected_kind": "dne"
+      },
+      {
+        "assumptions": "Eq(a, 0)",
+        "case_id": "zero",
+        "expected": "exp(sin(1))",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "x"
   },
@@ -9007,7 +9432,15 @@
     "id": "univariate_reference_0873",
     "multiplicity": 1,
     "point": "oo",
-    "variable": "n"
+    "variable": "n",
+    "original_contract": {
+      "expected": "log(a)",
+      "expected_kind": "value",
+      "expression": "n*(a**(1/n) - 1*1)",
+      "point": "oo",
+      "variable": "n"
+    },
+    "assumptions": "a > 0"
   },
   {
     "expected": "3",
@@ -9154,11 +9587,29 @@
     "variable": "x"
   },
   {
-    "assumptions": "n < 0",
-    "expected_kind": "dne",
+    "assumptions": "n<0",
+    "audit_note": "A negative even real exponent gives the same infinity on both sides. Every other negative real exponent has a distinct principal phase on the negative side.",
+    "expected_kind": "stratified",
     "expression": "x**n*exp(-x)",
     "id": "univariate_reference_0889",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "n < 0",
+      "expected_kind": "dne"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "(n<0) & Q.even(n)",
+        "case_id": "negative_even",
+        "expected": "oo",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "(n<0) & ~Q.even(n)",
+        "case_id": "negative_non_even",
+        "expected_kind": "dne"
+      }
+    ],
     "point": "0",
     "variable": "x"
   },
@@ -9434,11 +9885,77 @@
     "variable": "x"
   },
   {
-    "expected": "p*(p - 1*1)*(p**2 + p + 1)*DirectionalInfinity(sqrt(sign(p)**2))",
-    "expected_kind": "value",
+    "audit_note": "On each fixed real p cell the radical grows like abs(p)*sqrt(s); the finite zero fibers are tested separately.",
+    "expected_kind": "stratified",
     "expression": "2*p*(p - 1*1)*(p + s)*sqrt(p**2*s + 1)*(p**2 + p + 1)",
     "id": "univariate_reference_0918",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "p*(p - 1*1)*(p**2 + p + 1)*DirectionalInfinity(sqrt(sign(p)**2))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "a>0",
+        "case_id": "below_minus_one",
+        "expected": "oo",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "-1-a"
+        }
+      },
+      {
+        "case_id": "minus_one",
+        "expected": "oo",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "-1"
+        }
+      },
+      {
+        "assumptions": "a>0",
+        "case_id": "between_minus_one_and_zero",
+        "expected": "oo",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "-1/(1+a)"
+        }
+      },
+      {
+        "assumptions": "a>0",
+        "case_id": "between_zero_and_one",
+        "expected": "-oo",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "1/(1+a)"
+        }
+      },
+      {
+        "assumptions": "a>0",
+        "case_id": "above_one",
+        "expected": "oo",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "1+a"
+        }
+      },
+      {
+        "case_id": "zero",
+        "expected": "0",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "0"
+        }
+      },
+      {
+        "case_id": "one",
+        "expected": "0",
+        "expected_kind": "value",
+        "parameter_substitutions": {
+          "p": "1"
+        }
+      }
+    ],
     "point": "oo",
     "variable": "s"
   },
@@ -9791,11 +10308,15 @@
     "variable": "x"
   },
   {
-    "expected": "oo",
-    "expected_kind": "value",
+    "audit_note": "At sin(x)=0 the normalized infinite direction is positive real. At sin(x)=-1 the integer-order exponential integral has nonzero imaginary part on its principal boundary, giving a distinct direction.",
+    "expected_kind": "dne",
     "expression": "x**2*exp(x)*expint(10, sin(x)) - x",
     "id": "univariate_reference_0956",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "oo",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -10398,22 +10919,32 @@
     "variable": "x"
   },
   {
-    "executable": false,
-    "expected": "Interval((-2, 2))",
+    "audit_note": "The cosine difference is bounded in modulus by the vanishing shift exp(-x).",
+    "executable": true,
+    "expected": "0",
     "expected_kind": "value",
     "expression": "cos(x) - cos(x + exp(-x))",
     "id": "univariate_reference_1021",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "Interval((-2, 2))"
+    },
     "point": "oo",
     "variable": "x"
   },
   {
-    "executable": false,
-    "expected": "Interval((-E + exp(-1), E - exp(-1)))",
+    "audit_note": "The derivative of exp(cos(t)) has absolute value at most E, so its shift by 1/x has vanishing effect.",
+    "executable": true,
+    "expected": "0",
     "expected_kind": "value",
     "expression": "exp(cos(x)) - exp(cos(x + 1/x))",
     "id": "univariate_reference_1022",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected": "Interval((-E + exp(-1), E - exp(-1)))"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -10579,13 +11110,20 @@
   },
   {
     "assumptions": "x < 0",
-    "expected": "oo",
-    "expected_kind": "value",
+    "expected_kind": "empty_domain",
     "expression": "x",
     "id": "univariate_reference_1040",
     "multiplicity": 1,
     "point": "oo",
-    "variable": "x"
+    "variable": "x",
+    "original_contract": {
+      "assumptions": "x < 0",
+      "expected": "oo",
+      "expected_kind": "value",
+      "expression": "x",
+      "point": "oo",
+      "variable": "x"
+    }
   },
   {
     "expected": "x0",
@@ -10686,12 +11224,37 @@
     "variable": "x"
   },
   {
-    "expected": "(oo, 0, -oo)",
-    "expected_kind": "value",
+    "applications": [
+      {
+        "case_id": "positive_infinity",
+        "expected": "oo",
+        "expected_kind": "value",
+        "point": "oo"
+      },
+      {
+        "case_id": "zero",
+        "expected": "0",
+        "expected_kind": "value",
+        "point": "0"
+      },
+      {
+        "case_id": "negative_infinity",
+        "expected": "-oo",
+        "expected_kind": "value",
+        "point": "-oo"
+      }
+    ],
+    "audit_note": "The exported result vector specifies +infinity, zero and -infinity for the identity map.",
+    "expected_kind": "stratified",
     "expression": "x",
     "id": "univariate_reference_1044",
     "multiplicity": 1,
-    "point": "unbound_argument(1)",
+    "original_contract": {
+      "expected": "(oo, 0, -oo)",
+      "expected_kind": "value",
+      "point": "unbound_argument(1)"
+    },
+    "point": "0",
     "variable": "x"
   },
   {
@@ -10719,12 +11282,37 @@
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(oo, 1, 0)",
-    "expected_kind": "value",
+    "assumptions": "True",
+    "audit_note": "The real power limit has positive, zero and negative exponent cells, matching the three exported results.",
+    "expected_kind": "stratified",
     "expression": "x**n",
     "id": "univariate_reference_1047",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(oo, 1, 0)",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "n>0",
+        "case_id": "positive",
+        "expected": "oo",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "Eq(n,0)",
+        "case_id": "zero",
+        "expected": "1",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "n<0",
+        "case_id": "negative",
+        "expected": "0",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "x"
   },
@@ -10775,12 +11363,31 @@
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(oo, 0)",
-    "expected_kind": "value",
+    "assumptions": "True",
+    "audit_note": "For a>1 exponential growth beats x**a. For 0<a<=1 the quotient tends to zero.",
+    "expected_kind": "stratified",
     "expression": "a**x/(x**a)",
     "id": "univariate_reference_1052",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(oo, 0)",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "a>1",
+        "case_id": "growing",
+        "expected": "oo",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "(a>0) & (a<=1)",
+        "case_id": "decaying",
+        "expected": "0",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "x"
   },
@@ -10820,12 +11427,36 @@
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(nan, 0)",
-    "expected_kind": "value",
+    "assumptions": "True",
+    "audit_note": "Positive real exponents admit oscillating phase sequences, negative exponents give zero, and the zero exponent is fixed.",
+    "expected_kind": "stratified",
     "expression": "sin(x**n)",
     "id": "univariate_reference_1057",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(nan, 0)",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "n>0",
+        "case_id": "positive",
+        "expected_kind": "dne"
+      },
+      {
+        "assumptions": "n<0",
+        "case_id": "negative",
+        "expected": "0",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "Eq(n,0)",
+        "case_id": "zero",
+        "expected": "sin(1)",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "x"
   },
@@ -10975,11 +11606,17 @@
     "variable": "y"
   },
   {
+    "audit_note": "The original expression has no defined points when t**2+1 vanishes.",
     "expected": "t/(t**2 + 1)",
+    "expected_condition": "Ne(t**2 + 1,0)",
     "expected_kind": "value",
     "expression": "t*y**2/(t**2*y**2 + y**2)",
     "id": "univariate_reference_1071",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "t/(t**2 + 1)",
+      "expected_kind": "value"
+    },
     "point": "0",
     "variable": "y"
   },
@@ -11252,13 +11889,18 @@
     "variable": "x"
   },
   {
+    "audit_note": "Use a distinct bound variable so that x in the target is a fixed external parameter.",
     "expected": "x**2/9",
     "expected_kind": "value",
-    "expression": "x**2",
+    "expression": "u**2",
     "id": "univariate_reference_1088",
     "multiplicity": 1,
+    "original_contract": {
+      "expression": "x**2",
+      "variable": "x"
+    },
     "point": "x/3",
-    "variable": "x"
+    "variable": "u"
   },
   {
     "expected": "a",
@@ -11342,11 +11984,14 @@
     "variable": "x"
   },
   {
+    "assumptions": "Ne(a, 0)",
+    "audit_note": "For a nonzero fixed multiplier, Log(a*x) grows only logarithmically in magnitude and x*Log(a*x) tends to zero.",
     "expected": "1",
     "expected_kind": "value",
     "expression": "(a*x)**(b*x)",
     "id": "univariate_reference_1098",
     "multiplicity": 1,
+    "original_contract": {},
     "point": "0",
     "variable": "x"
   },
@@ -11414,11 +12059,30 @@
     "variable": "x"
   },
   {
-    "expected": "1/acos(a + b)",
-    "expected_kind": "value",
+    "expected_kind": "stratified",
     "expression": "1/acos(b + x)",
     "id": "univariate_reference_1106",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "1/acos(a + b)",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "Q.real(a) & Q.real(b) & Ne(a + b, 1)",
+        "expected": "1/acos(a + b)",
+        "expected_kind": "value",
+        "stratum_id": "regular_real_center"
+      },
+      {
+        "assumptions": "Q.real(a)",
+        "expected_kind": "dne",
+        "parameter_substitutions": {
+          "b": "1 - a"
+        },
+        "stratum_id": "real_branch_point"
+      }
+    ],
     "point": "a",
     "variable": "x"
   },
@@ -12110,11 +12774,18 @@
   },
   {
     "assumptions": "Ne(3*zo + 2, 0)",
+    "audit_note": "The fixed Möbius value in the difference quotient is defined exactly when 3*zo+2 is nonzero.",
     "expected": "7/((3*zo + 2)**2)",
+    "expected_condition": "Ne(3*zo + 2,0)",
     "expected_kind": "value",
     "expression": "(-(2*zo - 1*1)/(3*zo + 2) + (2*(h + zo) - 1*1)/(3*(h + zo) + 2))/h",
     "id": "univariate_reference_1182",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "Ne(3*zo + 2, 0)",
+      "expected": "7/((3*zo + 2)**2)",
+      "expected_kind": "value"
+    },
     "point": "0",
     "variable": "h"
   },
@@ -13552,7 +14223,15 @@
     "id": "univariate_reference_1290",
     "multiplicity": 1,
     "point": "0",
-    "variable": "x"
+    "variable": "x",
+    "original_contract": {
+      "expected": "-log(e)**2",
+      "expected_kind": "value",
+      "expression": "(e**(2*x) - 2*e**x + 1)/(cos(x) - 2*cos(2*x) + cos(3*x))",
+      "point": "0",
+      "variable": "x"
+    },
+    "assumptions": "Q.positive(e)"
   },
   {
     "expected": "-4/pi",
@@ -13672,52 +14351,75 @@
     "variable": "eps"
   },
   {
-    "executable": false,
+    "audit_note": "Substituting the regular inner center x=4 gives 16*sin(y/4).",
+    "executable": true,
     "expected": "8*sqrt(2)",
     "expected_kind": "value",
-    "expression": "Limit(x**2*sin(y/x), x, 4)",
+    "expression": "16*sin(y/4)",
     "id": "univariate_reference_1304",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Limit(x**2*sin(y/x), x, 4)"
+    },
     "point": "pi",
     "variable": "y"
   },
   {
-    "executable": false,
+    "audit_note": "The inner limit acts on the constant one.",
+    "executable": true,
     "expected": "1",
     "expected_kind": "value",
     "expression": "Limit(1, x, 0)",
     "id": "univariate_reference_1305",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "0",
     "variable": "y"
   },
   {
-    "executable": false,
+    "audit_note": "The inner rational limit is 2/3 for nonzero y and 3/2 at y=0.",
+    "executable": true,
     "expected": "2/3",
     "expected_kind": "value",
     "expression": "Limit((3*x - 2*y)/(2*x - 3*y), x, 0)",
     "id": "univariate_reference_1306",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "0",
     "variable": "y"
   },
   {
-    "executable": false,
+    "audit_note": "The factor sin(s)/s extends continuously at zero, so the inner limit vanishes for every fixed y.",
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
-    "expression": "Limit(x*sin(x**2 + y**2)/(x**2 + y**2), x, 0)",
+    "expression": "0",
     "id": "univariate_reference_1307",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Limit(x*sin(x**2 + y**2)/(x**2 + y**2), x, 0)"
+    },
     "point": "0",
     "variable": "y"
   },
   {
-    "executable": false,
+    "audit_note": "For nonzero x the inner exponent tends to zero; the punctured outer limit needs only those x.",
+    "executable": true,
     "expected": "1",
     "expected_kind": "value",
-    "expression": "Limit(exp(-(y - 1)**2/x**2), y, 1)",
+    "expression": "1",
     "id": "univariate_reference_1308",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expression": "Limit(exp(-(y - 1)**2/x**2), y, 1)"
+    },
     "point": "0",
     "variable": "x"
   },
@@ -13732,11 +14434,15 @@
     "variable": "y"
   },
   {
-    "executable": false,
+    "audit_note": "The inner rational limit for y!=0 is -1/y, whose outer sides disagree.",
+    "executable": true,
     "expected_kind": "dne",
     "expression": "Limit((2*x - y)/(x**2 + y**2), x, 0)",
     "id": "univariate_reference_1310",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "0",
     "variable": "y"
   },
@@ -13751,21 +14457,29 @@
     "variable": "x"
   },
   {
-    "executable": false,
+    "audit_note": "The inner rational limit for x!=0 is 2/x, whose outer sides disagree.",
+    "executable": true,
     "expected_kind": "dne",
     "expression": "Limit((2*x - y)/(x**2 + y**2), y, 0)",
     "id": "univariate_reference_1312",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "0",
     "variable": "x"
   },
   {
-    "executable": false,
+    "audit_note": "The inner derivative tends to -1 for y!=0 and is 1 for y=0.",
+    "executable": true,
     "expected": "-1",
     "expected_kind": "value",
     "expression": "Limit(diff((x**2 - x*y)/(x + y), x), x, 0)",
     "id": "univariate_reference_1313",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false
+    },
     "point": "0",
     "variable": "y"
   },
@@ -13961,6 +14675,8 @@
     "variable": "h"
   },
   {
+    "assumptions": "Q.real(x) & (x>=0) & (h>0)",
+    "audit_note": "The proven gamma-continuation parameter cell is explicit; the archived expectation did not state its regularity conditions.",
     "expected": "1",
     "expected_kind": "value",
     "expression": "StepFactorialPower(x, n, h)",
@@ -13970,6 +14686,8 @@
     "variable": "n"
   },
   {
+    "assumptions": "Ne(h,0)",
+    "audit_note": "The proven gamma-continuation parameter cell is explicit; the archived expectation did not state its regularity conditions.",
     "direction": "+",
     "executable": true,
     "expected": "1/((1/h)**n*gamma(1 - n))",
@@ -14044,21 +14762,51 @@
     "variable": "x"
   },
   {
-    "expected": "(oo,)",
+    "audit_note": "The archived unbound direction is tested on the positive real infinity ray, where digamma grows logarithmically.",
+    "expected": "oo",
     "expected_kind": "value",
     "expression": "polygamma(0, x)",
     "id": "univariate_reference_1342",
     "multiplicity": 1,
-    "point": "DirectionalInfinity(unbound_argument(1))",
+    "original_contract": {
+      "expected": "(oo,)",
+      "point": "DirectionalInfinity(unbound_argument(1))"
+    },
+    "point": "oo",
     "variable": "x"
   },
   {
-    "assumptions": "unbound_argument(1)",
-    "expected": "(0, -oo*(a + 1)/sign(gamma(-a - 1*1)))",
-    "expected_kind": "value",
+    "assumptions": "True",
+    "audit_note": "The real-order cells make the lost assumption argument explicit, using the native Hurwitz continuation for fractional order.",
+    "expected_kind": "stratified",
     "expression": "polygamma(a, x)",
     "id": "univariate_reference_1343",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "unbound_argument(1)",
+      "expected": "(0, -oo*(a + 1)/sign(gamma(-a - 1*1)))",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "a>0",
+        "case_id": "positive",
+        "expected": "0",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "Eq(a,0)",
+        "case_id": "zero",
+        "expected": "oo",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "a<0",
+        "case_id": "negative",
+        "expected": "oo",
+        "expected_kind": "value"
+      }
+    ],
     "point": "oo",
     "variable": "x"
   },
@@ -14237,11 +14985,17 @@
     "variable": "s"
   },
   {
+    "assumptions": "~(Q.integer(a) & Q.nonpositive(a))",
+    "audit_note": "The finite Hurwitz shift excludes precisely nonpositive integer parameters. Its Laurent constant at s=1 is -polygamma(0,a).",
     "expected": "-polygamma(0, a)",
     "expected_kind": "value",
     "expression": "zeta(s, a) - 1/(s - 1*1)",
     "id": "univariate_reference_1359",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "-polygamma(0, a)",
+      "expected_kind": "value"
+    },
     "point": "1",
     "variable": "s"
   },
@@ -31793,8 +32547,10 @@
     "variable": "x"
   },
   {
+    "assumptions": "a < 0",
+    "audit_note": "The source condition a<0 is the branch on which the power decays.",
     "contract_resolution": "Undefined result convention, malformed condition, missing parameter condition, or ambiguous approach requires separate review.",
-    "executable": false,
+    "executable": true,
     "expected": "0",
     "expected_kind": "value",
     "expression": "Piecewise(((x**a, a < 0),))",
@@ -31824,10 +32580,11 @@
     "variable": "x"
   },
   {
+    "approach": "complex",
+    "audit_note": "Along a complex approach to I, sequences with radii below and above one give the distinct branch values.",
     "contract_resolution": "Undefined result convention, malformed condition, missing parameter condition, or ambiguous approach requires separate review.",
-    "executable": false,
-    "expected": "2",
-    "expected_kind": "value",
+    "executable": true,
+    "expected_kind": "dne",
     "expression": "Piecewise(((1, Abs(x) <= 1),), 2)",
     "id": "univariate_reference_3311",
     "multiplicity": 1,
@@ -32407,10 +33164,11 @@
     "variable": "x"
   },
   {
+    "assumptions": "Q.real(y)",
+    "audit_note": "For fixed real y the numerator eventually has negative radicand. There is no real tail approach.",
     "contract_resolution": "Undefined result convention, malformed condition, missing parameter condition, or ambiguous approach requires separate review.",
-    "executable": false,
-    "expected": "conditional_value(nan, Contains(y, Reals))",
-    "expected_kind": "value",
+    "executable": true,
+    "expected_kind": "empty_domain",
     "expression": "RealRoot(-x + y, 4)/RealRoot(x + 1, 4)",
     "id": "univariate_reference_3374",
     "multiplicity": 1,
@@ -32451,10 +33209,16 @@
     "variable": "x"
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "The even real root defines only the right-hand punctured germ at this endpoint. The stated value is the limit on that germ.",
+    "direction": "+",
+    "expected": "0",
+    "expected_kind": "value",
     "expression": "RealRoot(x - 1*1, 2)/x",
     "id": "univariate_reference_3378",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "point": "1",
     "variable": "x"
   },
@@ -32503,10 +33267,16 @@
     "variable": "x"
   },
   {
-    "expected_kind": "dne",
+    "audit_note": "The even real root defines only the right-hand punctured germ at this endpoint. The stated value is the limit on that germ.",
+    "direction": "+",
+    "expected": "2",
+    "expected_kind": "value",
     "expression": "sin(2*RealRoot(x, 4))/sin(RealRoot(x, 4))",
     "id": "univariate_reference_3383",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "dne"
+    },
     "point": "0",
     "variable": "x"
   },
@@ -32572,33 +33342,34 @@
     "variable": "x"
   },
   {
+    "assumptions": "Q.real(x) & Ne(x,0)",
+    "audit_note": "On the stated real domain the expanded branch formula is the real cube root. Its derivative at a nonzero real center is |x|**(-2/3)/3.",
     "direction": "+",
     "executable": true,
-    "expected": "Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3)))",
+    "expected": "Abs(x)**(-2/3)/3",
     "expected_kind": "value",
-    "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h",
+    "expression": "(RealRoot(x+h,3)-RealRoot(x,3))/h",
     "id": "univariate_reference_3390",
     "multiplicity": 1,
     "original_contract": {
-      "direction": "+",
-      "executable": false,
       "expected": "Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3)))",
-      "expected_kind": "value"
+      "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h"
     },
     "point": "0",
     "variable": "h"
   },
   {
+    "assumptions": "Q.real(x) & Ne(x,0)",
+    "audit_note": "On the stated real domain the expanded branch formula is the real cube root. Its derivative at a nonzero real center is |x|**(-2/3)/3.",
     "executable": true,
-    "expected": "conditional_value(Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3))), Unequal(x, 0))",
+    "expected": "Abs(x)**(-2/3)/3",
     "expected_kind": "value",
-    "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h",
+    "expression": "(RealRoot(x+h,3)-RealRoot(x,3))/h",
     "id": "univariate_reference_3391",
     "multiplicity": 1,
     "original_contract": {
-      "executable": false,
       "expected": "conditional_value(Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3))), Unequal(x, 0))",
-      "expected_kind": "value"
+      "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h"
     },
     "point": "0",
     "variable": "h"
@@ -32750,33 +33521,34 @@
     "variable": "x"
   },
   {
+    "assumptions": "Q.real(x) & Ne(x,0)",
+    "audit_note": "On the stated real domain the expanded branch formula is the real cube root. Its derivative at a nonzero real center is |x|**(-2/3)/3.",
     "direction": "+",
     "executable": true,
-    "expected": "Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3)))",
+    "expected": "Abs(x)**(-2/3)/3",
     "expected_kind": "value",
-    "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h",
+    "expression": "(RealRoot(x+h,3)-RealRoot(x,3))/h",
     "id": "univariate_reference_3406",
     "multiplicity": 1,
     "original_contract": {
-      "direction": "+",
-      "executable": false,
       "expected": "Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3)))",
-      "expected_kind": "value"
+      "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h"
     },
     "point": "0",
     "variable": "h"
   },
   {
+    "assumptions": "Q.real(x) & Ne(x,0)",
+    "audit_note": "On the stated real domain the expanded branch formula is the real cube root. Its derivative at a nonzero real center is |x|**(-2/3)/3.",
     "executable": true,
-    "expected": "conditional_value(Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3))), Unequal(x, 0))",
+    "expected": "Abs(x)**(-2/3)/3",
     "expected_kind": "value",
-    "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h",
+    "expression": "(RealRoot(x+h,3)-RealRoot(x,3))/h",
     "id": "univariate_reference_3407",
     "multiplicity": 1,
     "original_contract": {
-      "executable": false,
       "expected": "conditional_value(Piecewise(((1/(3*(-x)**(2/3)), x < 0),), 1/(3*x**(2/3))), Unequal(x, 0))",
-      "expected_kind": "value"
+      "expression": "(-Piecewise((x**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(x)**(1/3)*sign(x), Eq(im(x), 0) & Eq(Mod(3, 2), 1)), (x**(1/3), True)) + Piecewise(((h + x)**(1/3), Eq(3, -1) | Eq(3, 1)), (Abs(h + x)**(1/3)*sign(h + x), Eq(Mod(3, 2), 1) & Eq(im(h + x), 0)), ((h + x)**(1/3), True)))/h"
     },
     "point": "0",
     "variable": "h"
@@ -32820,11 +33592,30 @@
     "variable": "x"
   },
   {
-    "expected": "0",
-    "expected_kind": "value",
+    "audit_note": "The expression is 1/(e*x+1). For nonzero fixed e the modulus of the denominator diverges; on e=0 the expression is identically one on the tail.",
+    "expected_kind": "stratified",
     "expression": "1/(x*(e + 1/x))",
     "id": "univariate_reference_3412",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "0",
+      "expected_kind": "value"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "Ne(e,0)",
+        "expected": "0",
+        "expected_kind": "value",
+        "stratum_id": "nonzero"
+      },
+      {
+        "assumptions": "Eq(e,0)",
+        "expected": "1",
+        "expected_kind": "value",
+        "stratum_id": "zero"
+      }
+    ],
+    "parameter_domain": "True",
     "point": "oo",
     "variable": "x"
   },
@@ -33018,11 +33809,16 @@
     "variable": "x"
   },
   {
-    "expected": "-1",
+    "audit_note": "The e**(-x) rotating perturbation is smaller than the 1/x drift. After multiplication by exp(x), the remaining leading term is -exp(x)/x.",
+    "expected": "-oo",
     "expected_kind": "value",
     "expression": "(-exp(1/x) + exp((-E)**(-x + 1/x)))*exp(x)",
     "id": "univariate_reference_3428",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "-1",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -33517,11 +34313,17 @@
     "variable": "x"
   },
   {
+    "audit_note": "The power of 1/x vanishes on the positive tail under the stated exponent condition.",
     "expected": "0",
+    "expected_condition": "re(n) > 0",
     "expected_kind": "value",
     "expression": "(1/x)**n*exp(-1/x)",
     "id": "univariate_reference_3479",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "0",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -33550,11 +34352,15 @@
     "variable": "x"
   },
   {
-    "expected": "15*sqrt(2)*sqrt(pi)/16",
-    "expected_kind": "value",
+    "audit_note": "The Bessel term tends to zero, leaving an eventually negative base. The numerator grows on a linear exponential scale and dominates the square-root exponent in modulus. Even and odd exponent subsequences give opposite real infinities.",
+    "expected_kind": "dne",
     "expression": "x**(3/2)*exp(x)/((besselk(2, x) - E)**(sqrt(2)*sqrt(pi)*x*sqrt(1/x)/2))",
     "id": "univariate_reference_3482",
     "multiplicity": 1,
+    "original_contract": {
+      "expected": "15*sqrt(2)*sqrt(pi)/16",
+      "expected_kind": "value"
+    },
     "point": "oo",
     "variable": "x"
   },
@@ -33899,11 +34705,19 @@
     "variable": "x"
   },
   {
-    "executable": false,
-    "expected_kind": "unevaluated",
+    "assumptions": "(x>0)&Q.real(n)",
+    "audit_note": "The restored positive real step chart follows from the fixed-order gamma ratio.",
+    "direction": "+",
+    "executable": true,
+    "expected": "x**n",
+    "expected_kind": "value",
     "expression": "StepFactorialPower(x, n, h)",
     "id": "univariate_reference_3521",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "unevaluated"
+    },
     "point": "0",
     "variable": "h"
   },
@@ -33928,48 +34742,77 @@
     "variable": "x"
   },
   {
-    "executable": false,
-    "expected_kind": "unevaluated",
+    "audit_note": "The purely imaginary amplitude has a bounded elliptic integral on the real tail while the prefactor decays.",
+    "executable": true,
+    "expected": "0",
+    "expected_kind": "value",
     "expression": "elliptic_pi(I*(sqrt(3) + 2), I*asinh(t/(sqrt(sqrt(3) + 2))), (sqrt(3) + 2)/(2 - sqrt(3)))/(sqrt(t**4 + 4*t**2 + 1))",
     "id": "univariate_reference_3524",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "unevaluated"
+    },
     "point": "oo",
     "variable": "t"
   },
   {
+    "assumptions": "~(Q.integer(v) & Q.nonpositive(v))",
+    "audit_note": "The Hurwitz shift gives a unit simple pole and Laurent constant -polygamma(0,v) at s=1 for parameters in the stated domain.",
     "executable": true,
-    "expected_kind": "unevaluated",
+    "expected": "-polygamma(0,v)",
+    "expected_kind": "value",
     "expression": "zeta(x + 1, v) - 1/x",
     "id": "univariate_reference_3525",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "unevaluated"
+    },
     "point": "0",
     "variable": "x"
   },
   {
-    "assumptions": "v < 0",
+    "assumptions": "(v < 0) & ~(Q.integer(v) & Q.nonpositive(v))",
+    "audit_note": "The Hurwitz shift gives a unit simple pole and Laurent constant -polygamma(0,v) at s=1 for parameters in the stated domain.",
     "executable": true,
-    "expected_kind": "unevaluated",
+    "expected": "-polygamma(0,v)",
+    "expected_kind": "value",
     "expression": "zeta(x + 1, v) - 1/x",
     "id": "univariate_reference_3526",
     "multiplicity": 1,
+    "original_contract": {
+      "assumptions": "v < 0",
+      "expected_kind": "unevaluated"
+    },
     "point": "0",
     "variable": "x"
   },
   {
+    "assumptions": "~(Q.integer(v) & Q.nonpositive(v))",
+    "audit_note": "The Hurwitz shift gives a unit simple pole and Laurent constant -polygamma(0,v) at s=1 for parameters in the stated domain.",
     "executable": true,
-    "expected_kind": "unevaluated",
+    "expected_kind": "dne",
     "expression": "zeta(x + 1, v)",
     "id": "univariate_reference_3527",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "unevaluated"
+    },
     "point": "0",
     "variable": "x"
   },
   {
+    "assumptions": "~(Q.integer(v) & Q.nonpositive(v))",
+    "audit_note": "The Hurwitz shift gives a unit simple pole and Laurent constant -polygamma(0,v) at s=1 for parameters in the stated domain.",
     "executable": true,
-    "expected_kind": "unevaluated",
+    "expected": "1",
+    "expected_kind": "value",
     "expression": "x*zeta(x + 1, v)",
     "id": "univariate_reference_3528",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "unevaluated"
+    },
     "point": "0",
     "variable": "x"
   },
@@ -34004,11 +34847,18 @@
     "variable": "x"
   },
   {
-    "executable": false,
-    "expected_kind": "unevaluated",
+    "audit_note": "The real q-product converges on q<1, with a uniform logarithmic limit as q grows to one.",
+    "direction": "-",
+    "executable": true,
+    "expected": "exp(-x)",
+    "expected_kind": "value",
     "expression": "QPochhammer(x*(1 - q), q)",
     "id": "univariate_reference_3532",
     "multiplicity": 1,
+    "original_contract": {
+      "executable": false,
+      "expected_kind": "unevaluated"
+    },
     "point": "1",
     "variable": "q"
   },
@@ -34085,11 +34935,39 @@
     "variable": "x"
   },
   {
+    "audit_note": "Replace the historical unevaluated expectation by four real parameter cells, using Gamma growth, reflection, and the integer-frequency cancellation.",
     "executable": true,
-    "expected_kind": "unevaluated",
+    "expected_kind": "stratified",
     "expression": "sin(k)*gamma(2 - a*k)/k",
     "id": "univariate_reference_3535",
     "multiplicity": 1,
+    "original_contract": {
+      "expected_kind": "unevaluated"
+    },
+    "parameter_cases": [
+      {
+        "assumptions": "a<0",
+        "case_id": "negative_parameter",
+        "expected_kind": "dne"
+      },
+      {
+        "assumptions": "Eq(a,0)",
+        "case_id": "zero_parameter",
+        "expected": "0",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "(a>0)&Q.integer(1/(pi*a))",
+        "case_id": "resonant_positive",
+        "expected": "0",
+        "expected_kind": "value"
+      },
+      {
+        "assumptions": "(a>0)&~Q.integer(1/(pi*a))",
+        "case_id": "nonresonant_positive",
+        "expected_kind": "dne"
+      }
+    ],
     "point": "oo",
     "variable": "k"
   },

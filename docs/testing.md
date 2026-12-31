@@ -8,6 +8,18 @@ Table-driven public corpora record the expression, variables, target, domain/ass
 
 Correctness tests check the mathematical conclusion, independently of which provider or valid witness is chosen. For nonexistence, replay the returned approaches: check convergence to the target, membership in the original domain, eventual pole avoidance and the distinct attained values. Theorem-family tests can pin a particular construction when that construction is the subject of the test.
 
+### Limit challenges
+
+The [limit challenge suite](../tests/limits/reference/test_limit_challenges.py) has 75 univariate and 75 simultaneous limits. The [original cases](../tests/limits/reference/limit_challenges.py) and [additional cases](../tests/limits/reference/additional_limit_challenges.py) record exact values or nonexistence with independent derivations. They cover analytic cancellation, special-function tails and branch cuts, integral and lattice asymptotics, oscillation, constrained domains, and paths that curved or mixed-scale approaches can reveal.
+
+```bash
+pytest tests/limits/reference/test_limit_challenges.py
+```
+
+Each challenge checks an exact oracle in a fresh solver process with a ten-second wall-clock budget. A deadline or a value different from the oracle fails the test.
+
+[Fallback regression tests](../tests/test_sympy_fallback_contracts.py) assert the mathematical results for one-sided branches, principal powers, moving definitions, Lambert W and inexact coefficients. The tests also exercise the bounded fallback directly where the public solver may establish the same result through a native certificate.
+
 ## 2. Theorem-family tests
 
 Each proof mechanism has focused tests for its hypotheses and conclusion. Pair a successful example with nearby cases where a prerequisite fails. These tests may assert provider/evidence details because dispatch is part of what they verify.

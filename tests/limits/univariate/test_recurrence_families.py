@@ -485,30 +485,24 @@ def test_translated_heads_cannot_inherit_uncertified_generic_germs():
 
     x = sp.Symbol("x", positive=True)
     t = sp.Symbol("t", real=True)
-    examples = [
-        (sp.assoc_legendre(sp.Rational(1, 3), 1, t), t, -1),
-        (
-            sp.sqrt(x)
-            * (
-                sp.sqrt(2)
-                * x ** (-x - sp.Rational(1, 4))
-                * sp.factorial(x)
-                * sp.laguerre(x, -1)
-                * sp.exp(-2 * sp.sqrt(x) + x + sp.Rational(1, 2))
-                - 1
-            ),
-            x,
-            sp.oo,
-        ),
-    ]
-    for expr, var, point in examples:
-        r = limit(expr, var, point, return_result=True)
-        assert r.status is LimitStatus.UNKNOWN and r.value is None
-        assert any(
-            e.method == "recurrence_family_germ_prerequisite" for e in r.evidence
-        )
-    r = one_sided_limit(examples[0][0], t, -1, direction="+", return_result=True)
-    assert r.status is LimitStatus.UNKNOWN
+    legendre = sp.assoc_legendre(sp.Rational(1, 3), 1, t)
+    r = limit(legendre, t, -1, return_result=True)
+    assert r.status is LimitStatus.UNKNOWN and r.value is None
+    assert any(e.method == "recurrence_family_germ_prerequisite" for e in r.evidence)
+    r = one_sided_limit(legendre, t, -1, direction="+", return_result=True)
+    assert r.status is LimitStatus.PROVED and r.value is -sp.oo
+
+    laguerre_correction = sp.sqrt(x) * (
+        sp.sqrt(2)
+        * x ** (-x - sp.Rational(1, 4))
+        * sp.factorial(x)
+        * sp.laguerre(x, -1)
+        * sp.exp(-2 * sp.sqrt(x) + x + sp.Rational(1, 2))
+        - 1
+    )
+    r = limit(laguerre_correction, x, sp.oo, return_result=True)
+    assert r.status is LimitStatus.PROVED and r.value == sp.Rational(31, 48)
+    assert r.evidence[0].method == "laguerre_negative_argument_saddle"
     # The exact subtracted tail now has a separate certified theorem.
     r = limit(
         sp.pi * x * (sp.besseli(0, x) - StruveL(0, x)) / 2, x, sp.oo, return_result=True

@@ -1,6 +1,6 @@
 # Primary API guide
 
-Use the root `asymptotic` namespace for the **66 primary entry points** that cover ordinary expansion, comparison, summation, implicit problems, perturbation methods, probability asymptotics, and common result types.
+Use the root `asymptotic` namespace for the **71 primary entry points** that cover ordinary expansion, comparison, summation, implicit problems, perturbation methods, probability asymptotics, and common result types.
 
 ## Why use the primary API?
 
@@ -103,7 +103,7 @@ builds all certified candidate Newton/weighted blow-up families. Each family is 
 
 ## Import guide
 
-The root namespace contains **66** primary entry points for common workflows, core representations, and common result types. Specialized theorem builders, certificate records, registries, adapters, and lower-level structural controls live in their defining submodules.
+The root namespace contains **71** primary entry points for common workflows, core representations, and common result types. Specialized theorem builders, certificate records, registries, adapters, and lower-level structural controls live in their defining submodules.
 
 ## Common workflows
 

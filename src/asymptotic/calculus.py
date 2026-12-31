@@ -79,8 +79,8 @@ def compose(
     f(g(x))``.
     """
     wrapped = as_element(inner)
-    if callable(outer) and argument is None:
-        argument = sp.Dummy("z")
+    if callable(outer):
+        argument = sp.Dummy("z") if argument is None else argument
         outer = outer(argument)
     result = wrapped.compose(
         outer,

@@ -7,6 +7,9 @@ from pathlib import Path
 
 import sympy as sp
 
+from asymptotic.analytic_limits import analytic_limit
+from asymptotic.fixed_ray_branch_germs import DirectionalInfinity
+from asymptotic.limits import LimitStatus, limit
 from asymptotic.reference_normalization import (
     scalar_reference_equal,
     scalar_reference_namespace,
@@ -20,6 +23,67 @@ ROWS = {
     )
 }
 NS = scalar_reference_namespace()
+
+
+def test_hypergeometric_tail_with_two_uniform_moments():
+    x = sp.Symbol("x")
+    expression = sp.hyper([sp.S.Half] * 2, [sp.Rational(3, 2)] * 2, sp.log(x))
+    result = analytic_limit(expression, x, 0, direction="+", return_result=True)
+    assert result.status is LimitStatus.PROVED
+    assert result.value is sp.S.Zero
+
+
+def test_cosine_integral_logarithmic_ratio_with_positive_exponent():
+    x, a = sp.symbols("x a")
+    result = analytic_limit(
+        sp.Ci(x) / sp.log(x**a), x, 0, assumptions=a > 0, return_result=True
+    )
+    assert result.status is LimitStatus.PROVED
+    assert result.value == 1 / a
+
+
+def test_odd_factorial_tail_preserves_input_precision():
+    n = sp.Symbol("n", integer=True)
+    denominator = sp.factorial2(2 * n + 1)
+    exact = analytic_limit(sp.Rational(3, 2) ** n / denominator, n, sp.oo)
+    base = sp.Float("1.5", 40)
+    inexact = analytic_limit(base**n / denominator, n, sp.oo)
+    assert exact is sp.S.Zero
+    assert isinstance(inexact, sp.Float) and inexact.is_zero
+    assert inexact._prec == base._prec
+
+
+def test_logarithmic_pole_with_principal_root_has_distinct_directions():
+    x, y = sp.symbols("x y", real=True)
+    expression = (sp.log(2 - x - y) - sp.log(x + y - 1)) / sp.sqrt(x - y)
+    center = sp.Rational(1, 2)
+    result = limit(expression, (x, y), (center, center), return_result=True)
+    assert result.status is LimitStatus.DOES_NOT_EXIST
+    assert {item.value for item in result.evidence} == {
+        sp.oo,
+        DirectionalInfinity(-sp.I),
+    }
+
+
+def test_negative_cotangent_base_stays_on_real_cut():
+    x, y = sp.symbols("x y", real=True)
+    expression = sp.cot(x + 2 * y) ** (-1 / (x - y))
+    result = limit(expression, (x, y), (1, -1), return_result=True)
+    assert result.status is LimitStatus.PROVED
+    assert sp.simplify(result.value + sp.I * sp.sqrt(sp.tan(1))) == 0
+
+
+def test_logarithmic_square_controls_a_real_oscillatory_fraction():
+    x, y = sp.symbols("x y", real=True)
+    expression = sp.sin(y / x) * sp.sqrt(sp.Abs(y)) / (y**4 + sp.log(sp.Abs(x)) ** 2)
+    result = limit(expression, (x, y), (0, 1), return_result=True)
+    assert result.status is LimitStatus.PROVED
+    assert result.value is sp.S.Zero
+    witness = dict(result.evidence[0].substitutions)
+    index = next(iter(witness[x].free_symbols))
+    assert witness[x].is_positive is True
+    assert sp.limit(witness[x], index, sp.oo) == 0
+    assert sp.limit(witness[y], index, sp.oo) == 1
 
 
 def test_real_parameter_strata_exhaustive_and_independently_attained():

@@ -12,10 +12,14 @@ def test_positive_radial_order_is_immediately_discharged():
 
 def test_regular_angular_image_is_certified():
     x, y = sp.symbols("x y", real=True)
-    _nodes, coverage = resolve_exceptional_strata(
+    nodes, coverage = resolve_exceptional_strata(
         x * y / (x * x + y * y), (x, y), (0, 0), max_depth=1
     )
-    assert coverage.certified or coverage.missing_regimes
+    assert coverage.certified
+    assert {node.regular_image for node in nodes} == {
+        sp.Interval(-sp.S.Half, sp.S.Half)
+    }
+    assert all(not node.children for node in nodes)
 
 
 def test_unresolved_polar_stratum_creates_explicit_obligation():

@@ -7,6 +7,7 @@ from itertools import product
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
 from .coverage import CoverageCertificate
 
 
@@ -355,8 +356,11 @@ def structured_semialgebraic_geometry(cluster_set):
                 *bounds, *(sp.Eq(v, e) for v, e in zip(image_vars, values, strict=True))
             )
             try:
-                condition = quantifier_eliminate(
-                    graph, quantifiers=[("exists", t)], variables=(*image_vars, t)
+                condition = call_semialg(
+                    quantifier_eliminate,
+                    graph,
+                    quantifiers=[("exists", t)],
+                    variables=(*image_vars, t),
                 )
             except (
                 ArithmeticError,
@@ -389,19 +393,19 @@ def structured_semialgebraic_geometry(cluster_set):
     variables = tuple(symbol) if isinstance(symbol, sp.Tuple) else (symbol,)
     formula = sp.sympify(cluster_set.condition)
     try:
-        dimension = int(region_dimension(formula, variables))
-        components = tuple(connected_components(formula, variables))
-        closure = sp.simplify(region_closure(formula, variables))
-        boundary = sp.simplify(region_boundary(formula, variables))
+        dimension = int(call_semialg(region_dimension, formula, variables))
+        components = tuple(call_semialg(connected_components, formula, variables))
+        closure = sp.simplify(call_semialg(region_closure, formula, variables))
+        boundary = sp.simplify(call_semialg(region_boundary, formula, variables))
     except (ArithmeticError, ValueError, NotImplementedError):
         return None
 
     provisional = []
     for i, component in enumerate(components):
         try:
-            d = int(region_dimension(component, variables))
-            cl = sp.simplify(region_closure(component, variables))
-            bd = sp.simplify(region_boundary(component, variables))
+            d = int(call_semialg(region_dimension, component, variables))
+            cl = sp.simplify(call_semialg(region_closure, component, variables))
+            bd = sp.simplify(call_semialg(region_boundary, component, variables))
         except (ArithmeticError, ValueError, NotImplementedError, sp.PolynomialError):
             # Some exact component renderers introduce radicals even though the
             # original semialgebraic set is polynomial (the unit circle is a
@@ -423,7 +427,7 @@ def structured_semialgebraic_geometry(cluster_set):
                 meet = sp.And(bdi, clj)
                 from semialg import is_satisfiable
 
-                if is_satisfiable(meet, variables):
+                if call_semialg(is_satisfiable, meet, variables):
                     incidence[i].add(j)
             except (
                 ArithmeticError,
@@ -434,7 +438,7 @@ def structured_semialgebraic_geometry(cluster_set):
                 incidence_ok = False
         # Exercise exact subset machinery as a consistency certificate.
         try:
-            if not region_subset(bdi, cli, variables):
+            if not call_semialg(region_subset, bdi, cli, variables):
                 incidence_ok = False
         except (ArithmeticError, ValueError, NotImplementedError, sp.PolynomialError):
             incidence_ok = False

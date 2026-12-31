@@ -25,7 +25,13 @@ from ._property_support import (
     require_decision,
 )
 from ._symbolic_errors import SYMBOLIC_ERRORS
-from ._symbolic_policy import bounded_limit, bounded_primitive, bounded_solve_one
+from ._symbolic_policy import (
+    bounded_ask,
+    bounded_limit,
+    bounded_primitive,
+    bounded_simplify,
+    bounded_solve_one,
+)
 from .context import AsymptoticContext
 from .remainder import Remainder, RemainderKind
 from .remainder_theorems import (
@@ -353,14 +359,22 @@ def _dominant_additive_term(expr: sp.Expr, x: sp.Symbol, point: sp.Expr) -> sp.E
     return sp.simplify(leading.expression)
 
 
-def _solve_leading_inverse(f0: sp.Expr, x: sp.Symbol, y: sp.Symbol) -> sp.Expr | None:
-    sols = bounded_solve_one(sp.Eq(f0, y), x, allow_general=True) or ()
-    if sols:
-        # Prefer a real/principal expression with the smallest operation count.
-        return min((sp.simplify(s) for s in sols), key=sp.count_ops)
+def _solve_leading_inverse(f0, x, y, point, assumptions):
+    """Replay an inverse candidate on the requested real tail."""
     if f0 == x:
-        return y
-    return None
+        return y if point is sp.oo else None
+    tail = sp.Dummy("inverse_tail", positive=True)
+    sols = bounded_solve_one(sp.Eq(f0, y), x, allow_general=True) or ()
+    verified = []
+    for candidate in sols:
+        along = candidate.xreplace({y: tail})
+        if (
+            bounded_ask(sp.Q.real(along), assumptions.xreplace({y: tail})) is True
+            and bounded_limit(along, tail, sp.oo) == point
+            and bounded_simplify(f0.xreplace({x: along}) - tail).is_zero is True
+        ):
+            verified.append(candidate)
+    return verified[0] if len(verified) == 1 else None
 
 
 def inverse_logexp(
@@ -375,7 +389,7 @@ def inverse_logexp(
     allow_unknown_properties: bool = False,
     _log_depth: int = 0,
 ) -> LogExpInverseResult:
-    """Invert a finite-height exp-log asymptotic function at infinity.
+    """Invert a finite-height exp-log function along a tail with output tending to +oo.
 
     This implements the Chapter-7 normalization/iteration pattern. When the
     dominant multiplicative scale is exponential, ``log(f)`` is inverted first
@@ -395,9 +409,9 @@ def inverse_logexp(
     f = expr.truncate() if isinstance(expr, TransseriesExpansion) else sp.sympify(expr)
     ctx = AsymptoticContext(variable, point=point)
     lim = ctx.limit(f)
-    if lim not in (sp.oo, -sp.oo):
+    if lim is not sp.oo:
         raise NotImplementedError(
-            "log-exp inverse requires f to tend to directed infinity"
+            "log-exp inverse requires the output to tend to positive infinity"
         )
 
     derivative = sp.diff(f, variable)
@@ -490,7 +504,9 @@ def inverse_logexp(
             )
 
     f0 = _dominant_additive_term(f, variable, point)
-    y0 = _solve_leading_inverse(f0, variable, y)
+    y0 = _solve_leading_inverse(
+        f0, variable, y, point, normalize_assumptions(assumptions)
+    )
     if y0 is None:
         raise NotImplementedError(f"could not invert leading asymptotic term {f0}")
 
@@ -653,6 +669,49 @@ def _power_log_integral(
     return analytic_powsimp(c * total)
 
 
+def _integrate_regular_rational(expr, variable, point, constant, terms):
+    """Integrate an analytic rational jet and its Taylor remainder."""
+    from ._polynomial_bounds import bounded_degree
+    from .monomial import canonical_asymptotic_monomial
+    from .transseries import TransseriesTerm
+
+    if point.is_finite is not True or not expr.is_rational_function(variable):
+        return None
+    numerator, denominator = expr.as_numer_denom()
+    if (
+        any(
+            bounded_degree(part, (variable,), 16) is None
+            for part in (numerator, denominator)
+        )
+        or denominator.subs(variable, point).is_zero is not False
+    ):
+        return None
+    radius = sp.Dummy("primitive_distance", positive=True)
+    local = expr.subs(variable, point + radius)
+    coefficients = sp.Poly(sp.series(local, radius, 0, terms).removeO(), radius)
+    expansion_terms = []
+    for (power,), coefficient in coefficients.terms():
+        if coefficient == 0:
+            continue
+        _, monomial = canonical_asymptotic_monomial(
+            (variable - point) ** (power + 1), variable, point=point
+        )
+        expansion_terms.append(TransseriesTerm(coefficient / (power + 1), monomial))
+    remainder = Remainder.big_o(
+        (variable - point) ** (terms + 1),
+        variable,
+        point,
+        source="termwise integration of an analytic Taylor jet",
+    )
+    return TransseriesExpansion.from_terms(
+        variable,
+        point,
+        expansion_terms,
+        center=sp.sympify(constant),
+        remainder=remainder,
+    )
+
+
 def _integrate_expression(
     obj: object,
     variable: sp.Symbol | None = None,
@@ -670,6 +729,9 @@ def _integrate_expression(
     integral forms with recursive lower-log corrections.
     """
 
+    assumptions = normalize_assumptions(assumptions)
+    if assumptions is sp.false:
+        raise ValueError("integration assumptions must admit an approach")
     if terms < 1:
         raise ValueError("terms must be positive")
     if isinstance(obj, TransseriesExpansion):
@@ -687,7 +749,14 @@ def _integrate_expression(
         if variable is None:
             raise ValueError("variable is required when integrating an expression")
         x = variable
-        source = transseries_from_expression(sp.sympify(obj), x, point=point)
+        expression, point = sp.sympify(obj), sp.sympify(point)
+        try:
+            source = transseries_from_expression(expression, x, point=point)
+        except ValueError:
+            result = _integrate_regular_rational(expression, x, point, constant, terms)
+            if result is None:
+                raise
+            return result
 
     primitive = sp.sympify(constant)
     integration_remainder = Remainder.exact_zero(

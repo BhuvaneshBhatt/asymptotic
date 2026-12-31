@@ -88,6 +88,8 @@ def cluster_set(
     expression, point, assumptions = map(sp.sympify, (expression, point, assumptions))
     if not isinstance(variable, sp.Symbol):
         raise TypeError("cluster variable must be a symbol")
+    if point.has(variable):
+        raise ValueError("cluster target must be independent of the approach variable")
     if (
         variable.is_integer is not None
         or variable.is_real is False
@@ -160,6 +162,33 @@ def cluster_set(
             assumptions,
         )
         return result if return_result else result.cluster_set
+    if expression.func is sp.exp and expression.args[0].has(sp.I):
+        from .oscillatory_normal_form import real_tail_phase_inverse
+
+        phase = sp.expand_mul(-sp.I * expression.args[0])
+        sequence = real_tail_phase_inverse(
+            phase, variable, point, assumptions, theta, n
+        )
+        if sequence is not None:
+            result = replace(
+                result,
+                cluster_set=Circle(0, 1),
+                evidence=(
+                    LimitEvidence(
+                        "attained_exponential_circle",
+                        "The real phase covers every residue modulo 2*pi on the "
+                        "tail. The modulus of the imaginary exponential is one.",
+                        ((variable, sequence),),
+                        sp.exp(sp.I * theta),
+                    ),
+                ),
+            )
+            return result if return_result else result.cluster_set
+    if not result.certified:
+        certificate = _growing_cosine_cluster(expression, variable, point, assumptions)
+        if certificate is not None:
+            values, evidence = certificate
+            result = replace(result, cluster_set=values, evidence=(evidence,))
     # A top-level affine power excludes nested exponents and reciprocal poles.
     for atom in expression.atoms(sp.Pow):
         if atom.base != variable or atom.exp.has(variable):
@@ -270,6 +299,61 @@ def cluster_set(
             )
     result = replace(result, assumptions=assumptions)
     return result if return_result or not result.certified else result.cluster_set
+
+
+def _growing_cosine_cluster(expression, x, point, assumptions):
+    """Attain each finite real value in a growing exponential cosine wave."""
+    from .oscillatory_normal_form import real_tail_phase_inverse
+    from .special_function_limit_germs import linear_in
+
+    if not expression.has(sp.cos) or point not in (sp.oo, -sp.oo):
+        return None
+    waves = expression.atoms(sp.cos)
+    if len(waves) != 1:
+        return None
+    wave = next(iter(waves))
+    params = linear_in(expression, wave)
+    if params is None:
+        return None
+    amplitude, baseline = params
+    constant, exponential = amplitude.as_independent(x, as_Add=False)
+    if (
+        exponential.func is not sp.exp
+        or constant.is_real is not True
+        or constant.is_finite is not True
+        or constant.is_zero is not False
+    ):
+        return None
+    exponent = exponential.args[0]
+    rate = sp.diff(exponent, x)
+    if (
+        rate.has(x)
+        or (sp.sign(point) * rate).is_positive is not True
+        or sp.expand_mul(exponent - rate * x).is_real is not True
+    ):
+        return None
+    offset = _tail_constant(baseline, x, point)
+    if offset is None or offset.is_real is not True or offset.is_finite is not True:
+        return None
+    phase = wave.args[0]
+    slope = sp.diff(phase, x)
+    if slope.has(x):
+        return None
+    n = sp.Dummy("growing_wave_index", positive=True, integer=True)
+    target = sp.Dummy("attained_real_value", real=True)
+    base = real_tail_phase_inverse(phase, x, point, assumptions, sp.pi / 2, n)
+    if base is None:
+        return None
+    path = base - (target - offset) / (slope * amplitude.subs(x, base))
+    return sp.S.Reals, LimitEvidence(
+        "attained_growing_cosine_cluster",
+        "Near each zero of cosine the displacement inversely proportional "
+        "to the signed amplitude attains the prescribed limiting value. "
+        "The exponential amplitude ratio tends to one on that displacement, "
+        "and the Taylor error after multiplication vanishes.",
+        ((x, path),),
+        target,
+    )
 
 
 def _certified_tail_set(expression, x, point):

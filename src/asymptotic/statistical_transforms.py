@@ -2,32 +2,56 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import sympy as sp
+from funcprops import normalize_assumptions
+from sympy.core.evalf import prec_to_dps
+from sympy.core.relational import Relational
 from sympy.stats import density
-from sympy.stats import quantile as exact_quantile
+from sympy.stats.crv import SingleContinuousPSpace
+from sympy.stats.crv_types import (
+    ExponentialDistribution,
+    NormalDistribution,
+    UniformDistribution,
+)
 from sympy.stats.rv import RandomSymbol
 
-from ._power_simplify import analytic_powsimp
-from ._symbolic_policy import bounded_ask, bounded_limit, bounded_solve_one
+from ._statistical_limit import StatisticalLimit
+from ._statistical_remainders import (
+    divide_expansions,
+    eventual_sign,
+    expansion_candidate,
+    log_error_bound,
+    logarithm_error,
+    ratio_error_bound,
+    statistical_truncation,
+    sum_error,
+)
+from ._symbolic_policy import (
+    bounded_ask,
+    bounded_limit,
+    bounded_simplify,
+    bounded_solve_one,
+)
 from .context import AsymptoticContext
 from .probability import (
     StatisticalResult,
+    _apply_random_bindings,
+    _density_value,
+    _positive_probability,
     _restrict_piecewise_to_support,
     _support,
     _support_assumptions,
     expectation,
     probability,
 )
-from .remainder import Remainder
-from .roots import root
+from .remainder import FiniteErrorBound, Remainder
 from .stirling import (
     normalize_positive_pmf,
     stirling_local_mass_expansion,
     stirling_sqrt_local_mass_expansion,
 )
-from .sums import sum
 from .transseries import transseries_from_expression
 
 
@@ -41,13 +65,29 @@ class StatisticalTransformResult:
     sources: tuple[object, ...] = ()
     conditions: tuple[sp.Expr, ...] = ()
     remainder: Remainder | None = None
+    direction: str | None = None
+    error_bound: FiniteErrorBound | None = None
+
+    def __post_init__(self):
+        if self.status == "EXACT" and self.remainder is None:
+            object.__setattr__(
+                self, "remainder", Remainder.exact_zero(self.parameter, self.point)
+            )
+        if self.status == "CERTIFIED" and (
+            self.remainder is None or not self.remainder.is_certified
+        ):
+            object.__setattr__(self, "status", "FORMAL")
+
+    def truncation(self, terms: int | None = None):
+        """Return a statistical prefix with its matching remainder."""
+        return statistical_truncation(self, terms)
 
     @property
     def certified(self) -> bool:
         return self.status in {"EXACT", "CERTIFIED"}
 
     def truncate(self, terms: int | None = None) -> sp.Expr:
-        return self.expression
+        return self.truncation(terms).prefix
 
 
 @dataclass(frozen=True)
@@ -61,6 +101,14 @@ class LogProbabilityResult:
     point: sp.Expr
     status: str
     probability: StatisticalResult
+    conditions: tuple[sp.Basic, ...] = ()
+    remainder: Remainder | None = None
+    direction: str | None = None
+    error_bound: FiniteErrorBound | None = None
+
+    def truncation(self, terms: int | None = None):
+        """Return a log prefix with its own error and validity conditions."""
+        return statistical_truncation(self, terms)
 
     @property
     def certified(self) -> bool:
@@ -90,6 +138,15 @@ def _expr(result: StatisticalResult) -> sp.Expr:
     # Exact special functions must not be run through an inappropriate
     # Poincare truncation merely because the threshold remains symbolic.
     return result.expression if result.status == "EXACT" else result.truncate()
+
+
+def _undefined_center(mean):
+    return mean.status == "UNKNOWN" or mean.expression in (
+        sp.nan,
+        sp.zoo,
+        sp.oo,
+        -sp.oo,
+    )
 
 
 def _status(*results: object) -> str:
@@ -124,13 +181,21 @@ def _truncate_composite(
 
 
 def _support_subset_condition(
-    source: sp.Set, target: sp.Set
+    source: sp.Set, target: sp.Set, *, continuous=False
 ) -> tuple[bool | None, sp.Expr]:
     """Decide support containment and return its exact set-theoretic obligation."""
     decision = source.is_subset(target)
-    if decision in (True, False):
-        return decision, sp.S.true if decision else sp.S.false
+    if decision is True:
+        return True, sp.true
     missing = source - target
+    if continuous:
+        try:
+            if missing.measure == 0:
+                return True, sp.true
+        except NotImplementedError:
+            pass
+    if decision is False:
+        return False, sp.false
     condition = sp.Eq(missing, sp.S.EmptySet, evaluate=False)
     return None, condition
 
@@ -153,6 +218,10 @@ def moment(
         mean = expectation(
             expr, random_symbol, parameter=parameter, point=point, terms=work_terms
         )
+        if order and _undefined_center(mean):
+            return StatisticalTransformResult(
+                sp.nan, parameter, point, "central-moment", "UNKNOWN", (mean,)
+            )
         centered = (sp.sympify(expr) - _expr(mean)) ** order
         moment = expectation(
             centered, random_symbol, parameter=parameter, point=point, terms=work_terms
@@ -199,6 +268,15 @@ def variance(
     mean = expectation(
         expr, random_symbol, parameter=parameter, point=point, terms=work_terms
     )
+    if _undefined_center(mean):
+        return StatisticalTransformResult(
+            sp.nan,
+            parameter,
+            point,
+            "variance-centered-expectation",
+            "UNKNOWN",
+            (mean,),
+        )
     centered = (sp.sympify(expr) - _expr(mean)) ** 2
     variance = expectation(
         centered, random_symbol, parameter=parameter, point=point, terms=work_terms
@@ -234,6 +312,15 @@ def covariance(
     work_terms = _guard_terms(terms)
     ml = expectation(left, parameter=parameter, point=point, terms=work_terms)
     mr = expectation(right, parameter=parameter, point=point, terms=work_terms)
+    if _undefined_center(ml) or _undefined_center(mr):
+        return StatisticalTransformResult(
+            sp.nan,
+            parameter,
+            point,
+            "covariance-centered-expectation",
+            "UNKNOWN",
+            (ml, mr),
+        )
     centered = (sp.sympify(left) - _expr(ml)) * (sp.sympify(right) - _expr(mr))
     covariance = expectation(
         centered, parameter=parameter, point=point, terms=work_terms
@@ -253,6 +340,54 @@ def covariance(
     )
 
 
+def _native_scalar_transform(expr, random_symbol, t, *, characteristic):
+    """Use exact transform formulas and real MGF convergence domains."""
+    from sympy.stats.crv_types import CauchyDistribution, ExponentialDistribution
+    from sympy.stats.drv_types import GeometricDistribution, PoissonDistribution
+
+    rv = sp.sympify(expr)
+    t = sp.sympify(t)
+    if (
+        not isinstance(rv, RandomSymbol)
+        or random_symbol not in (None, rv)
+        or t.is_real is not True
+    ):
+        return None
+    law = rv.pspace.distribution
+    if isinstance(law, PoissonDistribution):
+        mean = law.args[0]
+        if mean.is_nonnegative is not True:
+            return None
+        argument = sp.I * t if characteristic else t
+        return sp.exp(mean * (sp.exp(argument) - 1))
+    if isinstance(law, CauchyDistribution):
+        center, scale = law.args
+        if scale.is_positive is not True or center.is_real is not True:
+            return None
+        if characteristic:
+            return sp.exp(sp.I * center * t - scale * sp.Abs(t))
+        return sp.Piecewise((1, sp.Eq(t, 0)), (sp.oo, True))
+    if isinstance(law, GeometricDistribution):
+        (p,) = law.args
+        if p.is_positive is not True or (1 - p).is_nonnegative is not True:
+            return None
+        z = sp.exp((sp.I if characteristic else 1) * t)
+        value = p * z / (1 - (1 - p) * z)
+        return (
+            value
+            if characteristic
+            else sp.Piecewise((value, (1 - p) * z < 1), (sp.oo, True))
+        )
+    if isinstance(law, ExponentialDistribution):
+        (rate,) = law.args
+        if rate.is_positive is not True:
+            return None
+        if characteristic:
+            return rate / (rate - sp.I * t)
+        return sp.Piecewise((rate / (rate - t), t < rate), (sp.oo, True))
+    return None
+
+
 def mgf(
     expr: sp.Expr,
     random_symbol: RandomSymbol | None = None,
@@ -263,6 +398,11 @@ def mgf(
     terms: int = 4,
 ) -> StatisticalTransformResult:
     """Compute the asymptotic moment-generating function by expectation reduction."""
+    native = _native_scalar_transform(
+        expr, random_symbol, transform_variable, characteristic=False
+    )
+    if native is not None:
+        return StatisticalTransformResult(native, parameter, point, "mgf", "EXACT")
     r = expectation(
         sp.exp(transform_variable * sp.sympify(expr)),
         random_symbol,
@@ -283,6 +423,13 @@ def characteristic_function(
     terms: int = 4,
 ) -> StatisticalTransformResult:
     """Compute the asymptotic characteristic function through complex expectation."""
+    native = _native_scalar_transform(
+        expr, random_symbol, transform_variable, characteristic=True
+    )
+    if native is not None:
+        return StatisticalTransformResult(
+            native, parameter, point, "characteristic-function", "EXACT"
+        )
     r = expectation(
         sp.exp(sp.I * transform_variable * sp.sympify(expr)),
         random_symbol,
@@ -313,20 +460,41 @@ def cgf(
         point=point,
         terms=terms,
     )
-    exact_value = sp.log(mgf_result.expression)
-    value = exact_value
-    truncated = False
-    try:
-        candidate = sp.series(value, parameter, point, terms).removeO()
-        truncated = sp.simplify(candidate - exact_value) != 0
-        value = candidate
-    except (ValueError, TypeError, NotImplementedError):
-        pass
-    status = (
-        "FORMAL" if truncated and mgf_result.status != "UNKNOWN" else mgf_result.status
+    mgf_value = mgf_result.expression
+    hypotheses = sp.And(*mgf_result.conditions)
+    remainder = logarithm_error(
+        mgf_value,
+        mgf_result.remainder or Remainder.unknown(parameter, point),
+        hypotheses,
+    )
+    if (
+        mgf_result.status == "UNKNOWN"
+        or mgf_value.is_zero is True
+        or mgf_value.has(-sp.oo, sp.zoo, sp.nan)
+    ):
+        status = "UNKNOWN"
+    elif remainder.is_exact or (
+        mgf_result.status == "EXACT"
+        and isinstance(mgf_value, sp.Piecewise)
+        and all(
+            branch.expr.is_positive or branch.expr is sp.oo for branch in mgf_value.args
+        )
+    ):
+        status = "EXACT"
+    else:
+        status = "CERTIFIED" if remainder.is_certified else "FORMAL"
+    value = (
+        _logarithmic_scale(mgf_value) if remainder.is_certified else sp.log(mgf_value)
     )
     return StatisticalTransformResult(
-        value, parameter, point, "cgf-from-mgf", status, (mgf_result,)
+        value,
+        parameter,
+        point,
+        "cgf-from-mgf",
+        status,
+        (mgf_result,),
+        mgf_result.conditions,
+        remainder,
     )
 
 
@@ -344,6 +512,8 @@ def cumulant(
     if not isinstance(order, int) or order < 1:
         raise ValueError("order must be a positive integer")
     t = transform_variable or sp.Dummy("t", real=True)
+    if not isinstance(t, sp.Symbol) or t == parameter or sp.sympify(expr).has(t):
+        raise ValueError("the transform variable must be a fresh symbol")
     cgf_result = cgf(
         expr,
         random_symbol,
@@ -352,14 +522,48 @@ def cumulant(
         point=point,
         terms=terms,
     )
-    value = sp.diff(cgf_result.expression, t, order).subs(t, 0)
+    from ._piecewise_germ import select_piecewise_germ
+
+    log_transform = cgf_result.expression
+    if log_transform.has(sp.Piecewise):
+        right, left = (
+            select_piecewise_germ(log_transform, t, sp.S.Zero, sp.true, direction=side)
+            for side in ("+", "-")
+        )
+        if (
+            right is not None
+            and right == left
+            and not right.has(sp.oo, -sp.oo, sp.zoo, sp.nan)
+        ):
+            value = sp.diff(right, t, order).subs(t, 0)
+        else:
+            value = sp.Derivative(log_transform, (t, order), evaluate=False)
+            return StatisticalTransformResult(
+                sp.Subs(value, t, 0),
+                parameter,
+                point,
+                f"cumulant-{order}",
+                "UNKNOWN",
+                (cgf_result,),
+                cgf_result.conditions,
+            )
+    else:
+        value = sp.diff(log_transform, t, order).subs(t, 0)
+    status = cgf_result.status
+    if status == "CERTIFIED":
+        # A pointwise asymptotic bound in t does not justify differentiating
+        # it near zero. Exact MGFs can be differentiated directly.
+        status = "FORMAL"
+    if value.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+        status = "UNKNOWN"
     return StatisticalTransformResult(
         sp.simplify(value),
         parameter,
         point,
         f"cumulant-{order}",
-        cgf_result.status,
+        status,
         (cgf_result,),
+        cgf_result.conditions,
     )
 
 
@@ -369,8 +573,10 @@ def cdf(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: str | None = None,
     terms: int = 4,
     method: str = "auto",
+    assumptions: sp.Basic = sp.true,
 ) -> StatisticalTransformResult:
     """Compute an asymptotic cumulative distribution function at a threshold."""
     r = probability(
@@ -378,10 +584,23 @@ def cdf(
         random_symbol,
         parameter=parameter,
         point=point,
+        direction=direction,
         terms=terms,
         method=method,
+        assumptions=assumptions,
     )
-    return StatisticalTransformResult(_expr(r), parameter, point, "cdf", r.status, (r,))
+    return StatisticalTransformResult(
+        r.expression,
+        parameter,
+        point,
+        "cdf",
+        r.status,
+        (r,),
+        r.conditions,
+        r.remainder,
+        r.direction,
+        r.error_bound,
+    )
 
 
 def survival(
@@ -390,8 +609,10 @@ def survival(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: str | None = None,
     terms: int = 4,
     method: str = "auto",
+    assumptions: sp.Basic = sp.true,
 ) -> StatisticalTransformResult:
     """Compute an asymptotic survival function for a one-sided upper-tail event."""
     r = probability(
@@ -399,12 +620,57 @@ def survival(
         random_symbol,
         parameter=parameter,
         point=point,
+        direction=direction,
         terms=terms,
         method=method,
+        assumptions=assumptions,
     )
     return StatisticalTransformResult(
-        _expr(r), parameter, point, "survival", r.status, (r,)
+        r.expression,
+        parameter,
+        point,
+        "survival",
+        r.status,
+        (r,),
+        r.conditions,
+        r.remainder,
+        r.direction,
+        r.error_bound,
     )
+
+
+def _finite_quantile(rv, support, p):
+    """Invert cumulative masses in physical support order, including ties."""
+    if len(support) > 64:
+        return None
+    try:
+        points = sorted(support)
+    except TypeError:
+        return None
+    cumulative = sp.S.Zero
+    clauses = []
+    for value in points[:-1]:
+        cumulative += _density_value(rv, value)
+        clauses.append((value, p <= cumulative))
+    if points:
+        return sp.Piecewise(*clauses, (points[-1], True))
+    return None
+
+
+def _atomic_support(rv, support):
+    """Drop points known to carry zero probability before using support extrema."""
+    if isinstance(support, sp.FiniteSet) and len(support) <= 64:
+        return sp.FiniteSet(
+            *(x for x in support if _density_value(rv, x).is_zero is not True)
+        )
+    binomial = _standard_binomial_parameters(rv)
+    if binomial is not None:
+        count, probability = binomial
+        if probability.is_zero is True:
+            return sp.FiniteSet(0)
+        if (probability - 1).is_zero is True:
+            return sp.FiniteSet(count)
+    return support
 
 
 def quantile(
@@ -418,81 +684,114 @@ def quantile(
 ) -> StatisticalTransformResult:
     """Return the generalized-inverse quantile ``inf{x: F(x) >= p}``.
 
-    Exact distribution quantiles are preferred because they preserve the
-    generalized-inverse convention on atoms.  Equality-based inversion is
-    used only for non-lattice distributions, where a monotone continuous CDF
-    may be inverted locally without changing the quantile definition.
+    Endpoints are the support extrema. Finite atomic laws use cumulative
+    masses, and known continuous families use their native scalar formulas.
+    An exact CDF inversion requires support membership, a zero residual,
+    and strict monotonicity. An approximate CDF yields at most a formal
+    inverse without a bound in quantile coordinates.
     """
     probability = sp.sympify(probability)
-    if probability.is_real is False:
-        raise ValueError("probability must be real")
+    if probability in (sp.nan, sp.zoo, sp.oo, -sp.oo) or probability.is_real is False:
+        raise ValueError("probability must be finite and real")
     if probability.is_number and not (0 <= probability <= 1):
         raise ValueError("probability must lie in [0, 1]")
 
-    try:
-        exact = exact_quantile(random_symbol)(probability)
-    except (ValueError, TypeError, NotImplementedError):
-        exact = None
-    if exact is not None and not sp.sympify(exact).has(sp.nan):
-        return StatisticalTransformResult(
-            sp.sympify(exact), parameter, point, "generalized-inverse-quantile", "EXACT"
-        )
+    support = _atomic_support(random_symbol, _support(random_symbol))
+    p = probability
 
-    support = _support(random_symbol)
-    if support.is_subset(sp.S.Integers) is True:
+    def unresolved(sources=()):
         return StatisticalTransformResult(
-            sp.Function("QuantileAsymptotic")(probability),
+            sp.Function("QuantileAsymptotic")(p),
             parameter,
             point,
             "generalized-inverse-quantile",
             "UNKNOWN",
+            sources,
         )
 
+    def native(value):
+        return StatisticalTransformResult(
+            value, parameter, point, "generalized-inverse-quantile", "EXACT"
+        )
+
+    if p == 0 or p == 1 or p.is_zero or (p - 1).is_zero:
+        try:
+            endpoint = support.inf if p.is_zero else support.sup
+        except NotImplementedError:
+            return unresolved()
+        if p.is_Float and endpoint.is_finite:
+            endpoint = endpoint.evalf(prec_to_dps(p._prec))
+            if endpoint.is_zero:
+                endpoint = sp.Float(0, precision=p._prec)
+        return native(endpoint)
+
+    distribution = random_symbol.pspace.distribution
+    exact = None
+    if isinstance(support, sp.FiniteSet):
+        exact = _finite_quantile(random_symbol, support, p)
+    elif isinstance(distribution, (NormalDistribution, ExponentialDistribution)):
+        exact = distribution._quantile(p)
+    elif isinstance(distribution, UniformDistribution):
+        lower, upper = distribution.args
+        exact = lower + p * (upper - lower)
+    if exact is not None:
+        if ((p > 0) & (p < 1)) is not sp.S.true:
+            exact = sp.Piecewise(
+                (support.inf, sp.Eq(p, 0)),
+                (support.sup, sp.Eq(p, 1)),
+                (exact, (p > 0) & (p < 1)),
+                (sp.nan, True),
+            )
+        return native(exact)
+
+    if not isinstance(random_symbol.pspace, SingleContinuousPSpace) or not isinstance(
+        support, sp.Interval
+    ):
+        return unresolved()
+
     q = quantile_variable or sp.Dummy("q", real=True)
-    cdf_result = cdf(random_symbol, q, parameter=parameter, point=point, terms=terms)
-    sols = (
-        bounded_solve_one(
-            sp.Eq(cdf_result.expression, probability), q, allow_general=True
+    if not isinstance(q, sp.Symbol) or q == parameter or p.has(q):
+        raise ValueError(
+            "quantile_variable must be distinct from the probability and limit parameter"
         )
-        or ()
+    cdf_result = cdf(
+        random_symbol, q, parameter=parameter, point=point, terms=terms, method="exact"
     )
-    real_sols = [sol for sol in sols if bounded_ask(sp.Q.real(sol)) is not False]
-    if len(real_sols) == 1:
-        return StatisticalTransformResult(
-            sp.sympify(real_sols[0]),
-            parameter,
-            point,
-            "quantile-inversion",
-            cdf_result.status,
-            (cdf_result,),
+    if cdf_result.status == "UNKNOWN":
+        cdf_result = cdf(
+            random_symbol, q, parameter=parameter, point=point, terms=terms
         )
-    try:
-        root_result = root(
-            cdf_result.expression - probability,
-            q,
-            parameter=parameter,
-            point=point,
-            terms=terms,
-            domain=sp.S.Reals,
-            branch=0,
-        )
-        return StatisticalTransformResult(
-            sp.sympify(root_result),
-            parameter,
-            point,
-            "quantile-asymptotic-root",
-            "FORMAL",
-            (cdf_result,),
-        )
-    except (ValueError, TypeError, NotImplementedError, IndexError):
-        return StatisticalTransformResult(
-            sp.Function("QuantileAsymptotic")(probability),
-            parameter,
-            point,
-            "quantile-inversion",
-            "UNKNOWN",
-            (cdf_result,),
-        )
+    if cdf_result.status == "UNKNOWN":
+        return unresolved((cdf_result,))
+    sols = (
+        bounded_solve_one(sp.Eq(cdf_result.expression, p), q, allow_general=True) or ()
+    )
+    verified = []
+    for solution in sols:
+        if (
+            isinstance(solution, sp.Expr)
+            and solution.is_real is True
+            and support.contains(solution) is sp.S.true
+            and bounded_simplify(cdf_result.expression.subs(q, solution) - p).is_zero
+            is True
+        ):
+            verified.append(solution)
+    if len(verified) != 1:
+        return unresolved((cdf_result,))
+    status = "FORMAL"
+    if cdf_result.status == "EXACT":
+        z = sp.Dummy("quantile_density", real=True)
+        interior = sp.Interval.open(support.start, support.end)
+        pdf = _restrict_piecewise_to_support(density(random_symbol)(z), interior, z)
+        if (
+            bounded_ask(sp.Q.positive(pdf), _support_assumptions(interior, z))
+            is not True
+        ):
+            return unresolved((cdf_result,))
+        status = "EXACT"
+    return StatisticalTransformResult(
+        verified[0], parameter, point, "quantile-inversion", status, (cdf_result,)
+    )
 
 
 def rate_function(
@@ -510,31 +809,73 @@ def rate_function(
     taking a logarithm of a truncated tiny probability and preserves lattice
     prefactors separately from the exponential speed.
     """
-    if (
-        isinstance(probability_result, LogProbabilityResult)
-        and probability_result.rate is not None
-    ):
-        return StatisticalTransformResult(
-            sp.sympify(probability_result.rate),
-            parameter,
-            point,
-            "large-deviation-rate/log-probability",
-            probability_result.status,
-            (probability_result,),
+    source = probability_result
+    point = sp.sympify(point)
+    if (source.parameter, source.point) != (parameter, point):
+        raise ValueError("the rate must use the source parameter and limit point")
+    speed = sp.sympify(parameter if speed is None else speed)
+    conditions = source.conditions
+    assumptions = sp.And(*conditions)
+    chart = StatisticalLimit.from_query(parameter, point, source.direction, assumptions)
+    value = source.expression
+    error = source.remainder or Remainder.unknown(parameter, point)
+    if chart is not None:
+        value, speed = chart.normalize(value), chart.normalize(speed)
+        error = replace(
+            error,
+            variable=chart.scale,
+            point=sp.oo,
+            direction=None,
+            scale=chart.normalize(error.scale),
+            exact_expression=chart.normalize(error.exact_expression),
         )
-    v = sp.sympify(probability_result.expression)
-    s = sp.sympify(speed if speed is not None else parameter)
-    rate_expr = -sp.log(v) / s
-    rate = bounded_limit(rate_expr, parameter, point, allow_general=True)
-    if rate is None:
-        rate = rate_expr
+        assumptions = chart.hypotheses(assumptions)
+    variable, center = error.variable, error.point
+    if (
+        speed.is_nonpositive
+        or eventual_sign(speed, variable, center, assumptions) == -1
+    ):
+        raise ValueError("large-deviation speed must be positive")
+    speed_limit = bounded_limit(speed, variable, center)
+    if speed_limit is not None and speed_limit.is_finite is True:
+        raise ValueError("large-deviation speed must tend to positive infinity")
+    speed_is_positive = speed_limit is sp.oo
+    if isinstance(source, LogProbabilityResult):
+        log_value, log_error = value, error
+    elif error.is_exact and value == 0:
+        log_value, log_error = -sp.oo, error
+    else:
+        log_value = sp.log(value)
+        log_error = logarithm_error(value, error, assumptions)
+    rate_expr = -log_value / speed
+    computed = (
+        bounded_limit(rate_expr, variable, center, allow_general=True)
+        if speed_is_positive and source.status != "UNKNOWN"
+        else None
+    )
+    valid_error = log_error.is_exact or (
+        log_error.is_certified
+        and bounded_limit(sp.Abs(log_error.scale / speed), variable, center) == 0
+    )
     status = (
-        "CERTIFIED"
-        if getattr(probability_result, "certified", False) and not rate.has(sp.Limit)
+        "EXACT"
+        if computed is not None and valid_error
+        else "UNKNOWN"
+        if computed is None
         else "FORMAL"
     )
+    rate = computed if computed is not None else rate_expr
+    if chart is not None:
+        rate = chart.restore(rate)
     return StatisticalTransformResult(
-        rate, parameter, point, "large-deviation-rate", status, (probability_result,)
+        rate,
+        parameter,
+        point,
+        "large-deviation-rate",
+        status,
+        (source,),
+        conditions,
+        direction=source.direction,
     )
 
 
@@ -558,65 +899,95 @@ def product(
         raise ValueError(
             "product requires a provably positive factor for branch-safe logarithms"
         )
-    summed = sum(
-        sp.log(factor),
+    from .products import product as certified_product
+
+    result = certified_product(
+        factor,
         variable,
         lower,
         upper,
         parameter=parameter,
         point=point,
         terms=terms,
+        assumptions=assumptions,
         method=method,
     )
-    value = sp.exp(summed.expression)
+    summed = result.logarithmic_sum
+    relative = result.relative_remainder
+    remainder = None
+    status = "UNKNOWN" if summed is None else summed.status
+    if relative is not None:
+        remainder = (
+            relative
+            if relative.is_exact
+            else Remainder(
+                relative.variable,
+                relative.point,
+                relative.kind,
+                result.expression * relative.scale,
+                provenance=relative.provenance,
+            )
+        )
+    elif status == "CERTIFIED":
+        status = "FORMAL"
     return StatisticalTransformResult(
-        value,
+        result.expression,
         parameter,
         point,
         "product-via-log-sum",
-        summed.status,
-        (summed,),
-        remainder=summed.remainder,
+        status,
+        () if summed is None else (summed,),
+        conditions=result.conditions,
+        remainder=remainder,
     )
 
 
 def _density_on_support(random_symbol: RandomSymbol, variable: sp.Expr) -> sp.Expr:
-    raw = sp.sympify(density(random_symbol)(variable))
-    if isinstance(raw, sp.Piecewise):
-        nonzero = [value for value, _condition in raw.args if value != 0]
-        if nonzero:
-            return sp.sympify(nonzero[0])
-    return raw
+    raw = _density_value(random_symbol, variable)
+    return _restrict_piecewise_to_support(raw, _support(random_symbol), variable)
 
 
-def _log_positive_asymptotic(
-    expression: sp.Expr, parameter: sp.Symbol, terms: int
-) -> sp.Expr:
-    """Take a logarithm while extracting manifest positive exponential factors."""
-
-    expression = sp.sympify(expression)
-    pieces: list[sp.Expr] = []
+def _logarithmic_scale(expression):
+    """Separate positive factors so Taylor expansion sees the small correction."""
+    parts = []
     residual = sp.S.One
-    for factor in sp.Mul.make_args(expression):
-        if factor.func is sp.exp and factor.args[0].is_real is not False:
-            pieces.append(factor.args[0])
-            continue
-        base, exponent = factor.as_base_exp()
-        if base == parameter and exponent.is_real is True:
-            pieces.append(exponent * sp.log(parameter))
-            continue
-        if factor.is_positive is True:
-            pieces.append(sp.log(factor))
-            continue
-        residual *= factor
+    for factor in sp.Mul.make_args(sp.factor_terms(expression)):
+        if factor.func is sp.exp and factor.args[0].is_real is True:
+            parts.append(factor.args[0])
+        elif factor.is_positive is True:
+            parts.append(sp.expand_log(sp.log(factor)))
+        else:
+            residual *= factor
     if residual != 1:
-        pieces.append(sp.log(residual))
-    value = sp.Add(*pieces) if pieces else sp.log(expression)
-    try:
-        value = sp.series(value, parameter, sp.oo, max(2, terms)).removeO()
-    except (ValueError, TypeError, NotImplementedError):
-        pass
-    return sp.expand(value)
+        # The caller has verified positivity of the product and all removed factors.
+        parts.append(sp.log(residual))
+    return sp.Add(*parts)
+
+
+def _remote_normal_comparison(event, parameter, point):
+    """Identify the simple remote Gaussian tails with direct Mills bounds."""
+    if not isinstance(event, Relational):
+        return False
+    if isinstance(event.rhs, RandomSymbol):
+        event = event.reversed
+    rv, threshold = event.lhs, event.rhs
+    if (
+        not isinstance(rv, RandomSymbol)
+        or not isinstance(rv.pspace.distribution, NormalDistribution)
+        or threshold.has(rv)
+        or not isinstance(
+            event,
+            (sp.StrictGreaterThan, sp.GreaterThan, sp.StrictLessThan, sp.LessThan),
+        )
+    ):
+        return False
+    mean, sigma = rv.pspace.distribution.args
+    if sigma.is_positive is not True:
+        return False
+    distance = (threshold - mean) / sigma
+    if isinstance(event, (sp.StrictLessThan, sp.LessThan)):
+        distance = -distance
+    return bounded_limit(distance, parameter, point) is sp.oo
 
 
 def log_probability(
@@ -625,62 +996,138 @@ def log_probability(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: str | None = None,
     terms: int = 4,
     method: str = "auto",
+    assumptions: sp.Basic = sp.true,
+    condition: sp.Basic | None = None,
+    bindings: dict | None = None,
 ) -> LogProbabilityResult:
-    """Return ``log P(event)`` without first numerically underflowing a tiny tail.
-
-    Besides the logarithmic expansion, the result records the leading
-    large-deviation rate ``-log(P)/parameter`` and the residual log-prefactor.
-    """
-
-    probability_result = probability(
+    """Expand a log probability with its own positivity proof and error bound."""
+    assumptions = normalize_assumptions(assumptions)
+    point = sp.sympify(point)
+    chart = StatisticalLimit.from_query(parameter, point, direction, assumptions)
+    if chart is not None:
+        event = _apply_random_bindings(event, bindings)
+        condition = (
+            _apply_random_bindings(condition, bindings)
+            if condition is not None
+            else None
+        )
+        result = log_probability(
+            chart.normalize(event),
+            chart.normalize(random_symbol),
+            parameter=chart.scale,
+            terms=terms,
+            method=method,
+            assumptions=chart.hypotheses(assumptions),
+            condition=chart.normalize(condition),
+        )
+        probability_result = chart.restore_result(result.probability, assumptions)
+        return replace(
+            result,
+            expression=chart.restore(result.expression),
+            rate=None,
+            log_prefactor=None,
+            parameter=parameter,
+            point=point,
+            direction=chart.direction,
+            probability=probability_result,
+            conditions=probability_result.conditions,
+            remainder=chart.restore_remainder(result.remainder),
+            error_bound=chart.restore_bound(result.error_bound, assumptions),
+        )
+    source_method = method
+    if (
+        method == "auto"
+        and condition is None
+        and not bindings
+        and _remote_normal_comparison(sp.sympify(event), parameter, point)
+    ):
+        source_method = "series"
+    source = probability(
         event,
         random_symbol,
         parameter=parameter,
         point=point,
         terms=terms,
-        method=method,
+        method=source_method,
+        assumptions=assumptions,
+        condition=condition,
+        bindings=bindings,
     )
-    lattice_tail = probability_result.normalization
-    rate = None
-    log_prefactor = None
-    if type(lattice_tail).__name__ == "BinomialLatticeTailExpansion":
-        local_log = lattice_tail.local_mass.log_series
-        try:
-            factor_log = sp.series(
-                sp.log(lattice_tail.lattice_factor), parameter, sp.oo, max(2, terms)
-            ).removeO()
-        except (ValueError, TypeError, NotImplementedError):
-            factor_log = sp.log(lattice_tail.lattice_factor)
-        value = analytic_powsimp(local_log + factor_log)
-        if point is sp.oo:
-            value = value.xreplace({sp.log(1 / parameter): -sp.log(parameter)})
-            rate = lattice_tail.local_mass.rate
-            log_prefactor = analytic_powsimp(
-                lattice_tail.local_mass.log_prefactor + factor_log
-            )
+    point = sp.sympify(point)
+    conditions = source.conditions
+    hypotheses = sp.And(assumptions, *conditions)
+    expression = source.expression
+    error = source.remainder or (
+        Remainder.exact_zero(parameter, point)
+        if source.status == "EXACT"
+        else Remainder.unknown(parameter, point)
+    )
+    rate = log_prefactor = None
+    if source.status == "EXACT" and expression.is_zero is True:
+        return LogProbabilityResult(
+            -sp.oo, None, None, parameter, point, "EXACT", source, conditions, error
+        )
+    positive = source.status != "UNKNOWN" and (
+        _positive_probability(expression, hypotheses)
+        or eventual_sign(expression, parameter, point, hypotheses) == 1
+    )
+    if not positive:
+        return LogProbabilityResult(
+            sp.log(expression, evaluate=False),
+            None,
+            None,
+            parameter,
+            point,
+            "UNKNOWN",
+            source,
+            conditions,
+            Remainder.unknown(parameter, point, source="positive log germ unresolved"),
+        )
+    log_error = logarithm_error(expression, error, hypotheses, positive=positive)
+    exact_log = _logarithmic_scale(expression)
+    if method == "exact" and source.status == "EXACT":
+        value, omitted = exact_log, Remainder.exact_zero(parameter, point)
     else:
-        value = _log_positive_asymptotic(_expr(probability_result), parameter, terms)
-        if point is sp.oo:
-            candidate = bounded_limit(
-                -value / parameter, parameter, sp.oo, allow_general=True
-            )
-            if (
-                candidate is not None
-                and not isinstance(candidate, sp.Limit)
-                and candidate not in (sp.oo, -sp.oo, sp.zoo, sp.nan)
-            ):
-                rate = sp.simplify(candidate)
-                log_prefactor = sp.expand(value + parameter * rate)
+        value, omitted = expansion_candidate(
+            exact_log, parameter, point, max(2, terms), hypotheses
+        )
+    bound = log_error_bound(expression, source.error_bound)
+    if bound is not None:
+        bound = bound.include_defect(exact_log - value)
+    remainder = sum_error(log_error, omitted)
+    status = (
+        "EXACT"
+        if remainder.is_exact
+        else "CERTIFIED"
+        if remainder.is_certified
+        else "FORMAL"
+    )
+    if (
+        point is sp.oo
+        and remainder.is_certified
+        and (
+            remainder.is_exact
+            or bounded_limit(sp.Abs(remainder.scale / parameter), parameter, point) == 0
+        )
+    ):
+        candidate = bounded_limit(-value / parameter, parameter, point)
+        if candidate is not None and candidate.is_finite is True:
+            rate = candidate
+            log_prefactor = sp.expand(value + parameter * rate)
     return LogProbabilityResult(
         value,
         rate,
         log_prefactor,
         parameter,
         point,
-        probability_result.status,
-        probability_result,
+        status,
+        source,
+        conditions,
+        remainder,
+        error_bound=bound,
     )
 
 
@@ -692,8 +1139,8 @@ def _distribution_mode_data(random_symbol: RandomSymbol):
         if success == 1 and failure == 0:
             continuous = sp.simplify(count * probability)
             exact_parameter = sp.simplify((count + 1) * probability)
-            primary = sp.floor(exact_parameter)
-            alternate = sp.ceiling(exact_parameter) - 1
+            primary = sp.Min(count, sp.floor(exact_parameter))
+            alternate = sp.Max(0, sp.ceiling(exact_parameter) - 1)
             return continuous, primary, (primary, alternate), "binomial-lattice-mode"
     if name == "PoissonDistribution" and distribution.args:
         mean = distribution.args[0]
@@ -729,6 +1176,27 @@ def mode(
             method,
         )
 
+    support = _support(random_symbol)
+    if isinstance(support, sp.FiniteSet) and len(support) <= 64:
+        masses = tuple((x, _density_value(random_symbol, x)) for x in support)
+        maxima = tuple(
+            x
+            for x, mass in masses
+            if all((mass - other).is_nonnegative is True for _, other in masses)
+        )
+        if not maxima:
+            raise NotImplementedError("could not order the finite probability masses")
+        return ModeResult(
+            maxima[0],
+            maxima[0],
+            maxima,
+            sp.S.Zero,
+            parameter,
+            point,
+            "EXACT",
+            "finite-atom-mode",
+        )
+
     z = sp.Dummy(str(random_symbol.symbol), real=True)
     weight = _density_on_support(random_symbol, z)
     log_weight = sp.log(weight)
@@ -737,7 +1205,7 @@ def mode(
     maxima = []
     for candidate in candidates:
         second = sp.simplify(sp.diff(log_weight, z, 2).subs(z, candidate))
-        if second.is_negative is True:
+        if second.is_negative is True and support.contains(candidate) is sp.true:
             maxima.append(candidate)
     if not maxima:
         raise NotImplementedError("could not determine a dominant mode saddle")
@@ -800,7 +1268,7 @@ def _standard_binomial_parameters(random_symbol: RandomSymbol):
 def _binomial_entropy_expansion(
     count: sp.Expr, probability: sp.Expr, parameter: sp.Symbol, terms: int
 ) -> sp.Expr | None:
-    if count != parameter:
+    if count != parameter or sp.sympify(probability).has(parameter):
         return None
     p = sp.sympify(probability)
     q = 1 - p
@@ -815,6 +1283,46 @@ def _binomial_entropy_expansion(
     return value
 
 
+def _relative_log_mass(p, q):
+    """Evaluate p log(p/q) with its zero-mass conventions."""
+    if p.is_zero is True:
+        return sp.S.Zero
+    if q.is_zero is True and p.is_positive is True:
+        return sp.oo
+    return sp.Piecewise(
+        (0, sp.Eq(p, 0)), (sp.oo, sp.Eq(q, 0)), (p * sp.log(p / q), True)
+    )
+
+
+def _finite_information(reference, target, *, relative):
+    """Compute information integrals on a finite reference support."""
+    support = _atomic_support(reference, _support(reference))
+    if not isinstance(support, sp.FiniteSet):
+        return None
+    target_support = _support(target)
+    contributions = []
+    for value in support:
+        p = _density_value(reference, value)
+        if p.is_zero is True:
+            continue
+        q = (
+            sp.S.Zero
+            if target_support.contains(value) is sp.false
+            else _density_value(target, value)
+        )
+        if relative:
+            contributions.append(_relative_log_mass(p, q))
+        elif q.is_zero is True and p.is_positive is True:
+            return sp.oo
+        else:
+            contributions.append(
+                sp.Piecewise(
+                    (0, sp.Eq(p, 0)), (sp.oo, sp.Eq(q, 0)), (-p * sp.log(q), True)
+                )
+            )
+    return sp.Add(*contributions)
+
+
 def entropy(
     random_symbol: RandomSymbol,
     *,
@@ -825,8 +1333,11 @@ def entropy(
 ) -> StatisticalTransformResult:
     """Compute Shannon entropy (or differential entropy) asymptotically."""
 
+    finite = _finite_information(random_symbol, random_symbol, relative=False)
+    if finite is not None:
+        return StatisticalTransformResult(finite, parameter, point, "entropy", "EXACT")
     binomial = _standard_binomial_parameters(random_symbol)
-    if binomial is not None:
+    if binomial is not None and point == sp.oo and method != "exact":
         expansion = _binomial_entropy_expansion(*binomial, parameter, terms)
         if expansion is not None:
             remainder = Remainder.big_o(
@@ -874,20 +1385,36 @@ def cross_entropy(
 ) -> StatisticalTransformResult:
     """Compute ``-E_reference[log q(X)]`` for two distributions."""
 
+    continuous = isinstance(reference.pspace, SingleContinuousPSpace)
+    if continuous != isinstance(target.pspace, SingleContinuousPSpace):
+        return StatisticalTransformResult(
+            sp.oo, parameter, point, "cross-entropy", "EXACT"
+        )
+    finite = _finite_information(reference, target, relative=False)
+    if finite is not None:
+        return StatisticalTransformResult(
+            finite, parameter, point, "cross-entropy", "EXACT"
+        )
     left_binomial = _standard_binomial_parameters(reference)
     right_binomial = _standard_binomial_parameters(target)
     if (
         left_binomial is not None
         and right_binomial is not None
         and left_binomial[0] == right_binomial[0]
+        and point == sp.oo
+        and method != "exact"
     ):
         count, p = left_binomial
         _count, q = right_binomial
         entropy = _binomial_entropy_expansion(count, p, parameter, terms)
         if entropy is not None:
             divergence = count * (
-                p * sp.log(p / q) + (1 - p) * sp.log((1 - p) / (1 - q))
+                _relative_log_mass(p, q) + _relative_log_mass(1 - p, 1 - q)
             )
+            if divergence is sp.oo:
+                return StatisticalTransformResult(
+                    sp.oo, parameter, point, "cross-entropy", "EXACT"
+                )
             return StatisticalTransformResult(
                 entropy + divergence,
                 parameter,
@@ -898,7 +1425,7 @@ def cross_entropy(
     source_support = _support(reference)
     target_support = _support(target)
     subset, support_condition = _support_subset_condition(
-        source_support, target_support
+        source_support, target_support, continuous=continuous
     )
     if subset is False:
         return StatisticalTransformResult(
@@ -937,6 +1464,11 @@ def kl_divergence(
 ) -> StatisticalTransformResult:
     """Compute Kullback--Leibler divergence asymptotically."""
 
+    continuous = isinstance(reference.pspace, SingleContinuousPSpace)
+    if continuous != isinstance(target.pspace, SingleContinuousPSpace):
+        return StatisticalTransformResult(
+            sp.oo, parameter, point, "kl-divergence", "EXACT"
+        )
     left_binomial = _standard_binomial_parameters(reference)
     right_binomial = _standard_binomial_parameters(target)
     if (
@@ -946,16 +1478,22 @@ def kl_divergence(
     ):
         count, p = left_binomial
         _count, q = right_binomial
-        value = count * (p * sp.log(p / q) + (1 - p) * sp.log((1 - p) / (1 - q)))
+        per_trial = _relative_log_mass(p, q) + _relative_log_mass(1 - p, 1 - q)
+        value = sp.Piecewise((0, sp.Eq(count, 0)), (count * per_trial, True))
         return StatisticalTransformResult(
             value, parameter, point, "binomial-kl-divergence", "EXACT"
+        )
+    finite = _finite_information(reference, target, relative=True)
+    if finite is not None:
+        return StatisticalTransformResult(
+            finite, parameter, point, "kl-divergence", "EXACT"
         )
     p_weight = _density_on_support(reference, reference)
     q_weight = _density_on_support(target, reference)
     source_support = _support(reference)
     target_support = _support(target)
     subset, support_condition = _support_subset_condition(
-        source_support, target_support
+        source_support, target_support, continuous=continuous
     )
     if subset is False:
         return StatisticalTransformResult(
@@ -988,8 +1526,10 @@ def cumulative_hazard(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: str | None = None,
     terms: int = 4,
     method: str = "auto",
+    assumptions: sp.Basic = sp.true,
 ) -> StatisticalTransformResult:
     """Compute cumulative hazard ``-log S(threshold)`` asymptotically."""
 
@@ -998,8 +1538,10 @@ def cumulative_hazard(
         random_symbol,
         parameter=parameter,
         point=point,
+        direction=direction,
         terms=terms,
         method=method,
+        assumptions=assumptions,
     )
     return StatisticalTransformResult(
         -log_survival.expression,
@@ -1008,6 +1550,12 @@ def cumulative_hazard(
         "cumulative-hazard",
         log_survival.status,
         (log_survival,),
+        log_survival.conditions,
+        log_survival.remainder.scale_by(-1)
+        if log_survival.remainder is not None
+        else None,
+        log_survival.direction,
+        log_survival.error_bound,
     )
 
 
@@ -1017,13 +1565,53 @@ def hazard(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: str | None = None,
     terms: int = 4,
     method: str = "auto",
+    assumptions: sp.Basic = sp.true,
 ) -> StatisticalTransformResult:
     """Compute discrete or continuous hazard from local mass/density and survival."""
 
-    support = _support(random_symbol)
-    if support.is_subset(sp.S.Integers) is True:
+    point = sp.sympify(point)
+    assumptions = normalize_assumptions(assumptions)
+    chart = StatisticalLimit.from_query(parameter, point, direction, assumptions)
+    if chart is not None:
+        result = hazard(
+            chart.normalize(random_symbol),
+            chart.normalize(threshold),
+            parameter=chart.scale,
+            terms=terms,
+            method=method,
+            assumptions=chart.hypotheses(assumptions),
+        )
+        local, survival_result = result.sources
+        restored_survival = chart.restore_result(survival_result, assumptions)
+        restored_local = replace(
+            local,
+            parameter=parameter,
+            point=point,
+            direction=chart.direction,
+            expression=chart.restore(local.expression),
+            conditions=tuple(chart.restore(value) for value in local.conditions),
+            remainder=chart.restore_remainder(local.remainder),
+            error_bound=chart.restore_bound(local.error_bound, assumptions),
+        )
+        return replace(
+            result,
+            expression=chart.restore(result.expression),
+            parameter=parameter,
+            point=point,
+            direction=chart.direction,
+            sources=(restored_local, restored_survival),
+            conditions=tuple(
+                dict.fromkeys(
+                    (*restored_local.conditions, *restored_survival.conditions)
+                )
+            ),
+            remainder=chart.restore_remainder(result.remainder),
+            error_bound=chart.restore_bound(result.error_bound, assumptions),
+        )
+    if not isinstance(random_symbol.pspace, SingleContinuousPSpace):
         survival_result = probability(
             random_symbol >= threshold,
             random_symbol,
@@ -1031,27 +1619,66 @@ def hazard(
             point=point,
             terms=terms,
             method=method,
+            assumptions=assumptions,
         )
     else:
-        survival_result = survival(
+        survival_result = probability(
+            random_symbol > threshold,
             random_symbol,
-            threshold,
             parameter=parameter,
             point=point,
             terms=terms,
             method=method,
+            assumptions=assumptions,
         )
     local = local_limit(
-        random_symbol, threshold, parameter=parameter, point=point, terms=terms
+        random_symbol,
+        threshold,
+        parameter=parameter,
+        point=point,
+        terms=terms,
+        method="exact" if method == "exact" else "auto",
     )
-    value = sp.simplify(local.expression / survival_result.expression)
+    conditions = tuple(dict.fromkeys((*local.conditions, *survival_result.conditions)))
+    status = _status(local, survival_result)
+    remainder = Remainder.unknown(parameter, point)
+    bound = None
+    if status == "UNKNOWN" or survival_result.expression == 0:
+        value, status = sp.nan, "UNKNOWN"
+    else:
+        value, remainder = divide_expansions(
+            local.expression,
+            survival_result.expression,
+            local.remainder or remainder,
+            survival_result.remainder or remainder,
+            sp.And(*conditions),
+        )
+        status = (
+            "EXACT"
+            if remainder.is_exact
+            else "CERTIFIED"
+            if remainder.is_certified
+            else "FORMAL"
+        )
+        if status != "FORMAL":
+            bound = ratio_error_bound(
+                survival_result.expression,
+                value,
+                local.error_bound,
+                survival_result.error_bound,
+                exact_top=local.status == "EXACT",
+                exact_bottom=survival_result.status == "EXACT",
+            )
     return StatisticalTransformResult(
         value,
         parameter,
         point,
         "hazard",
-        _status(local, survival_result),
+        status,
         (local, survival_result),
+        conditions,
+        remainder,
+        error_bound=bound,
     )
 
 
@@ -1143,6 +1770,7 @@ def local_limit(
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
     terms: int = 4,
+    method: str = "auto",
 ) -> StatisticalTransformResult:
     """Expand the local mass/density at a parameter-dependent location.
 
@@ -1151,17 +1779,41 @@ def local_limit(
     pointwise Stieltjes error certificate.
     """
 
+    if terms < 1:
+        raise ValueError("terms must be positive")
+    if method not in {"auto", "exact"}:
+        raise ValueError("method must be 'auto' or 'exact'")
     location = sp.sympify(location)
     support = _support(random_symbol)
+    if support.is_subset(sp.S.Integers) is True and location.is_Float:
+        location = sp.Rational(location)
+    member = support.contains(location)
+    if member is sp.false:
+        return StatisticalTransformResult(
+            sp.S.Zero,
+            parameter,
+            point,
+            "local-limit",
+            "EXACT",
+        )
     discrete = support.is_subset(sp.S.Integers) is True
     z = (
         sp.Dummy(str(random_symbol.symbol), integer=True)
         if discrete
         else sp.Dummy(str(random_symbol.symbol), real=True)
     )
-    raw = _restrict_piecewise_to_support(
-        sp.sympify(density(random_symbol)(z)), support, z
-    )
+    raw = _restrict_piecewise_to_support(_density_value(random_symbol, z), support, z)
+    exact = raw.subs(z, location)
+    if method == "exact" or (parameter not in exact.free_symbols and member is sp.true):
+        if member is not sp.true:
+            exact = sp.Piecewise((exact, member), (0, True))
+        return StatisticalTransformResult(
+            exact,
+            parameter,
+            point,
+            "local-limit",
+            "EXACT",
+        )
     normalization = None
     approximant = raw
     remainder = None

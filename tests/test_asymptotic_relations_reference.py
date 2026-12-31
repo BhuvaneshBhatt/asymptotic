@@ -1128,11 +1128,10 @@ def _conditional(value, condition):
 
 
 def test_reference_symbolic_constant_multiple_strata():
-    reciprocal = sp.Pow(a, -1, evaluate=False)
     expected = (
         _conditional(True, sp.Eq(a, 0, evaluate=False)),
-        _conditional(True, sp.Eq(reciprocal, 0, evaluate=False)),
-        _conditional(True, sp.Ne(reciprocal, 0, evaluate=False)),
+        False,
+        True,
         _conditional(True, sp.Ne(a, 0, evaluate=False)),
         _conditional(True, sp.Ne(a, 0, evaluate=False)),
         _conditional(True, sp.Eq(a, 1, evaluate=False)),

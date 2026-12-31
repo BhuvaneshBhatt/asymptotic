@@ -31,6 +31,7 @@ SHARDS: dict[str, tuple[TestModule, ...]] = {
             "tests/test_generated_api_reference.py",
             "tests/test_instrumentation_event_registry.py",
             "tests/test_isolated_suite_runner.py",
+            "tests/test_limit_and_statistical_soundness.py",
             "tests/test_internal_helper_invariants.py",
             "tests/test_public_api_behavior.py",
             "tests/test_public_api_behavior_coverage.py",
@@ -44,6 +45,7 @@ SHARDS: dict[str, tuple[TestModule, ...]] = {
             "tests/test_suite_layout.py",
             "tests/test_symbolic_instrumentation.py",
             "tests/test_symbolic_policy.py",
+            "tests/test_sympy_fallback_contracts.py",
         )
     ),
     "core-algebra": tuple(
@@ -113,6 +115,7 @@ SHARDS: dict[str, tuple[TestModule, ...]] = {
         TestModule("tests/test_nonlinear_differential_logexp.py", "expensive"),
     ),
     "discrete": (
+        TestModule("tests/test_discrete_audit.py", "cheap"),
         TestModule("tests/test_discrete_asymptotic_scales.py", "expensive"),
         TestModule("tests/test_birkhoff_trjitzinsky_tertiary.py", "stateful"),
         TestModule("tests/test_bt_metamorphic.py", "expensive"),
@@ -123,12 +126,15 @@ SHARDS: dict[str, tuple[TestModule, ...]] = {
         TestModule("tests/test_sum_methods.py", "moderate"),
         TestModule("tests/test_advanced_sum_extensions.py", "moderate"),
         TestModule("tests/test_probability_asymptotics.py", "moderate"),
+        TestModule("tests/test_moving_event_probability.py", "moderate"),
         TestModule("tests/test_multivariate_laplace.py", "moderate"),
         TestModule("tests/test_probability_bindings_and_contracts.py", "moderate"),
         TestModule("tests/test_stirling_pmf.py", "moderate"),
     ),
     "statistics": (
+        TestModule("tests/test_statistical_audit.py", "moderate"),
         TestModule("tests/test_statistical_boundaries.py", "expensive"),
+        TestModule("tests/test_statistical_expansion_contract.py", "moderate"),
         TestModule("tests/test_statistical_transform_extensions.py", "moderate"),
         TestModule("tests/test_statistical_transforms_and_solve.py", "moderate"),
     ),
@@ -150,6 +156,7 @@ SHARDS: dict[str, tuple[TestModule, ...]] = {
     "reference-docs": (
         TestModule("tests/test_documentation_examples.py", "moderate"),
         TestModule("tests/test_reference_cases.py", "expensive"),
+        TestModule("tests/limits/reference/test_limit_challenges.py", "corpus"),
         TestModule("tests/test_complexity_example.py", "moderate"),
     ),
     "performance-cache": (

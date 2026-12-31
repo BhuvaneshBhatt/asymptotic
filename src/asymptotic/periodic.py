@@ -160,6 +160,16 @@ def _candidate_factor(node: sp.Expr, x: sp.Symbol) -> OscillatoryFactor | None:
     return None
 
 
+def _bounded_factor(node: sp.Expr, variable: sp.Symbol) -> OscillatoryFactor | None:
+    # Finite bounds are derived structurally from trigonometric templates.
+    # The generic periodicity fallback supplies periods but never bounds.
+    if node.has(sp.sin, sp.cos, sp.tan, sp.cot, sp.sec, sp.csc):
+        factor = _candidate_factor(node, variable)
+        if factor is not None and factor.bounded:
+            return factor
+    return None
+
+
 def periodic_decomposition(
     expr: sp.Expr,
     variable: sp.Symbol,
@@ -181,16 +191,16 @@ def periodic_decomposition(
         factors = []
         envelope_parts = []
         for part in sp.Mul.make_args(expr):
-            factor = _candidate_factor(part, variable)
-            if factor is None or not factor.bounded:
+            factor = _bounded_factor(part, variable)
+            if factor is None:
                 envelope_parts.append(part)
             else:
                 factors.append(factor)
         envelope = analytic_powsimp(sp.Mul(*envelope_parts))
         return PeriodicDecomposition(expr, envelope, tuple(factors))
 
-    factor = _candidate_factor(expr, variable)
-    if factor is not None and factor.bounded:
+    factor = _bounded_factor(expr, variable)
+    if factor is not None:
         return PeriodicDecomposition(expr, sp.S.One, (factor,))
     return PeriodicDecomposition(expr, expr, ())
 

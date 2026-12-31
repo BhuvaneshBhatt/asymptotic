@@ -700,12 +700,19 @@ def _complex_log_origin_conflict(expr, variables, target):
 
 
 def _principal_cut_conflict(expr, variables, target):
-    """Prove a direct principal-branch jump at a negative-real target.
+    """Prove a top-level principal-cut jump on two admitted real sides."""
+    if expr.func not in (sp.acos, sp.asin, sp.arg, sp.log) and not (
+        expr.is_Pow and expr.exp.is_integer is not True
+    ):
+        return None
+    from .local_tail_germs import real_endpoint_charts
 
-    This handles only a top-level ``arg``, ``log`` or
-    nonintegral power.  Nested branch expressions remain UNKNOWN unless a
-    separate branch-germ rule proves their composition soundly.
-    """
+    distance = sp.Dummy("cut_chart_distance", positive=True)
+    if any(
+        len(real_endpoint_charts(v, p, sp.true, distance)) != 2
+        for v, p in zip(variables, target, strict=True)
+    ):
+        return None
     # Limit variables range over real coordinates even if the public Symbols
     # have no assumptions. Real dummies let imaginary transverse derivatives
     # be decided without inventing assumptions about free parameters.
@@ -760,7 +767,7 @@ def _principal_cut_conflict(expr, variables, target):
             )
         except (TypeError, ValueError, NotImplementedError, RecursionError):
             return None
-        if _exact_equal(upper, lower) is not False:
+        if upper is None or lower is None or _exact_equal(upper, lower) is not False:
             return None
         return (
             LimitEvidence(

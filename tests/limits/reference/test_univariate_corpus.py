@@ -24,6 +24,8 @@ def test_reference_corpus_is_complete_and_neutral():
         "unevaluated",
         "stratified",
         "cluster_set",
+        "empty_domain",
+        "inert",
     }
 
 

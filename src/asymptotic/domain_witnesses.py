@@ -5,6 +5,7 @@ from itertools import product
 import sympy as sp
 
 from ._polynomial_bounds import bounded_degree
+from ._semialg_backend import call_semialg
 
 
 def attained_ray(domain, variables, target):
@@ -46,6 +47,11 @@ def attained_ray(domain, variables, target):
                 sp.StrictLessThan,
             ),
         ):
+            return None
+        if not isinstance(relation.lhs, sp.Expr) or not isinstance(
+            relation.rhs, sp.Expr
+        ):
+            # Vector equalities need a coordinatewise Boolean reduction.
             return None
         expression = relation.lhs - relation.rhs
         if isinstance(relation, (sp.LessThan, sp.StrictLessThan)):
@@ -95,7 +101,8 @@ def domain_accumulates(domain, variables, target):
         return True
     from semialg import point_in_closure
 
-    result = point_in_closure(
+    result = call_semialg(
+        point_in_closure,
         domain,
         dict(zip(variables, target, strict=True)),
         variables,

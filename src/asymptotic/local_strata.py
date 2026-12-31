@@ -7,6 +7,8 @@ from typing import Any, Protocol, runtime_checkable
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
+
 
 @runtime_checkable
 class LocalStratumProtocol(Protocol):
@@ -125,7 +127,7 @@ def frontier_incidence_complex(region, variables) -> FrontierIncidenceComplex | 
     variables = tuple(variables)
     formula = sp.sympify(region)
     try:
-        top_dimension = int(region_dimension(formula, variables))
+        top_dimension = int(call_semialg(region_dimension, formula, variables))
     except (ArithmeticError, ValueError, NotImplementedError, sp.PolynomialError):
         return None
 
@@ -140,19 +142,25 @@ def frontier_incidence_complex(region, variables) -> FrontierIncidenceComplex | 
             continue
         seen.add(key)
         try:
-            components = tuple(connected_components(piece, variables)) or (piece,)
+            components = tuple(
+                call_semialg(connected_components, piece, variables)
+            ) or (piece,)
         except (ArithmeticError, ValueError, NotImplementedError, sp.PolynomialError):
             components = (piece,)
             certified = False
         for component in components:
             try:
-                dim = int(region_dimension(component, variables))
-                closure = sp.simplify(region_closure(component, variables))
+                dim = int(call_semialg(region_dimension, component, variables))
+                closure = sp.simplify(
+                    call_semialg(region_closure, component, variables)
+                )
                 if dim == 0:
                     interior = component
                     frontier = sp.S.false
                 else:
-                    interior = sp.simplify(relative_interior(component, variables))
+                    interior = sp.simplify(
+                        call_semialg(relative_interior, component, variables)
+                    )
                     frontier = sp.And(closure, sp.Not(interior))
             except (
                 ArithmeticError,
@@ -167,7 +175,7 @@ def frontier_incidence_complex(region, variables) -> FrontierIncidenceComplex | 
                 raw.append((dim, body, closure, interior, frontier))
             if frontier is not sp.S.false:
                 try:
-                    fd = int(region_dimension(frontier, variables))
+                    fd = int(call_semialg(region_dimension, frontier, variables))
                 except (
                     ArithmeticError,
                     ValueError,
@@ -191,7 +199,7 @@ def frontier_incidence_complex(region, variables) -> FrontierIncidenceComplex | 
             if di <= dj:
                 continue
             try:
-                if is_satisfiable(sp.And(cli, fj), variables):
+                if call_semialg(is_satisfiable, sp.And(cli, fj), variables):
                     incidence.append((i, j))
                     incident[i].add(j)
                     incident[j].add(i)

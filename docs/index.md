@@ -20,6 +20,7 @@
 ## Mathematical guides
 
 - [Asymptotic sums](asymptotic-sums.md)
+- [Budgeted evaluation, coefficients, and uniform expansions](local-and-uniform-expansions.md)
 - [Discrete asymptotics](discrete-asymptotics.md)
 - [Probability asymptotics](probability-asymptotics.md)
 - [Statistical transforms](statistical-transforms.md)

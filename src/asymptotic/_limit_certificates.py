@@ -11,6 +11,7 @@ from __future__ import annotations
 import sympy as sp
 
 from ._limit_paths import _newton_weight_vectors
+from ._semialg_backend import SemialgRouteUnavailable, call_semialg
 from ._symbolic_policy import bounded_ask
 from .angular_extrema import _angular_squared_extremum
 from .limit_models import (
@@ -62,7 +63,7 @@ def _rational_order_certificate(expr, variables, target, candidate, domain):
 
             original_num, original_den = sp.fraction(sp.cancel(sp.together(expr)))
             original_residual = sp.expand(original_num - candidate * original_den)
-            if implies(domain, sp.Eq(original_residual, 0), variables):
+            if call_semialg(implies, domain, sp.Eq(original_residual, 0), variables):
                 return LimitEvidence(
                     "rational_domain_identity",
                     "domain implies exact equality to the candidate on the rational function domain",
@@ -99,8 +100,11 @@ def _rational_order_certificate(expr, variables, target, candidate, domain):
             from semialg import is_satisfiable
 
             sphere = sp.Eq(sp.Add(*(v**2 for v in variables)), 1)
-            nonvanishing = not is_satisfiable(
-                sp.And(sphere, sp.Eq(qleading, 0)), variables
+            nonvanishing = (
+                call_semialg(
+                    is_satisfiable, sp.And(sphere, sp.Eq(qleading, 0)), variables
+                )
+                is False
             )
         except (
             ImportError,
@@ -363,7 +367,7 @@ def _reduced_semialgebraic_bad_set(expr, variables, candidate, domain, epsilon):
 
     value_symbol = sp.Dummy("_limit_value", real=True)
     try:
-        graph = semialgebraic_function_graph(expr, value_symbol)
+        graph = call_semialg(semialgebraic_function_graph, expr, value_symbol)
     except UnsupportedFunctionGraph:
         return None
     except (TypeError, ValueError, NotImplementedError, RuntimeError):
@@ -381,7 +385,8 @@ def _reduced_semialgebraic_bad_set(expr, variables, candidate, domain, epsilon):
         return bad_graph, "semialgebraic_bad_set"
     try:
         try:
-            reduced = quantifier_eliminate(
+            reduced = call_semialg(
+                quantifier_eliminate,
                 bad_graph,
                 quantifiers=[*(("exists", variable) for variable in eliminated)],
                 variables=(*variables, epsilon, *eliminated),
@@ -391,7 +396,8 @@ def _reduced_semialgebraic_bad_set(expr, variables, candidate, domain, epsilon):
             # fiber even though complete Collins CAD can decide the same
             # projection.  The algebraic-graph path retries the exact complete backend instead of
             # weakening the certificate.
-            reduced = quantifier_eliminate(
+            reduced = call_semialg(
+                quantifier_eliminate,
                 bad_graph,
                 quantifiers=[*(("exists", variable) for variable in eliminated)],
                 variables=(*variables, epsilon, *eliminated),
@@ -458,14 +464,28 @@ def _rational_local_closure_certificate(expr, variables, target, candidate, doma
     try:
         from semialg import is_satisfiable, region_closure
 
-        closure = region_closure(punctured_bad, (*variables, epsilon))
+        closure = call_semialg(region_closure, punctured_bad, (*variables, epsilon))
         target_fiber = _safe_target_fiber(
             closure, dict(zip(variables, target, strict=True))
         )
         if target_fiber.has(*variables):
             return None
-        obstruction = is_satisfiable(
-            sp.And(sp.Gt(epsilon, 0), target_fiber), (epsilon,)
+        obstruction = call_semialg(
+            is_satisfiable, sp.And(sp.Gt(epsilon, 0), target_fiber), (epsilon,)
+        )
+    except SemialgRouteUnavailable as error:
+        from .multivariate_pole_bounds import positive_sum_vanishing_certificate
+
+        # Some positive-sum quotients have a uniform bound even when the CAD
+        # closure requires a refinement of a degenerate cylindrical boundary.
+        if candidate == 0:
+            bound = positive_sum_vanishing_certificate(
+                expr, variables, target, domain, sp.S.true
+            )
+            if bound is not None:
+                return True, bound[2]
+        return None, LimitEvidence(
+            "local_cad_closure_unavailable", str(error), value=candidate
         )
     except (
         ImportError,
@@ -536,14 +556,18 @@ def _semialgebraic_local_closure_certificate(
     try:
         from semialg import is_satisfiable, region_closure
 
-        closure = region_closure(punctured_bad, (*variables, epsilon))
+        closure = call_semialg(region_closure, punctured_bad, (*variables, epsilon))
         target_fiber = _safe_target_fiber(
             closure, dict(zip(variables, target, strict=True))
         )
         if target_fiber.has(*variables):
             return None
-        obstruction = is_satisfiable(
-            sp.And(sp.Gt(epsilon, 0), target_fiber), (epsilon,)
+        obstruction = call_semialg(
+            is_satisfiable, sp.And(sp.Gt(epsilon, 0), target_fiber), (epsilon,)
+        )
+    except SemialgRouteUnavailable as error:
+        return None, LimitEvidence(
+            "local_cad_closure_unavailable", str(error), value=candidate
         )
     except (
         ImportError,
@@ -599,7 +623,9 @@ def _semialgebraic_certify_candidate(expr, variables, target, candidate, domain)
         closure_result = domain_accumulates(punctured_domain, variables, target)
     except (TypeError, ValueError, NotImplementedError, RuntimeError):
         return None
-    if not closure_result:
+    if closure_result is None:
+        return None
+    if closure_result is False:
         return (
             False,
             LimitEvidence(
@@ -620,26 +646,18 @@ def _semialgebraic_certify_candidate(expr, variables, target, candidate, domain)
     if blowup_certificate is not None:
         return True, blowup_certificate
 
-    local_closure = _rational_local_closure_certificate(
-        expr, variables, target, candidate, domain
-    )
-    if local_closure is not None:
-        verdict, evidence = local_closure
-        if verdict is True:
-            return local_closure
-        # A rejected candidate is useful evidence, but another generated
-        # candidate may still be certifiable.  Return the rejection without
-        # promoting it to a nonexistence proof.
-        return verdict, evidence
-
-    algebraic_closure = _semialgebraic_local_closure_certificate(
-        expr, variables, target, candidate, domain
-    )
-    if algebraic_closure is not None:
-        verdict, evidence = algebraic_closure
-        if verdict is True:
-            return algebraic_closure
-        return verdict, evidence
+    declined_closure = None
+    for closure_certificate in (
+        _rational_local_closure_certificate,
+        _semialgebraic_local_closure_certificate,
+    ):
+        closure = closure_certificate(expr, variables, target, candidate, domain)
+        if closure is None:
+            continue
+        _, evidence = closure
+        if evidence.method != "local_cad_closure_unavailable":
+            return closure
+        declined_closure = closure
 
     epsilon = sp.Dummy("_epsilon", real=True)
     try:
@@ -650,9 +668,9 @@ def _semialgebraic_certify_candidate(expr, variables, target, candidate, domain)
         # Unsupported algebraic graph reductions are an inconclusive backend
         # route, not a user-visible limit failure.  Other proof engines may
         # still certify the candidate.
-        return None
+        return declined_closure
     if reduced is None:
-        return None
+        return declined_closure
     bad_set, reduction_method = reduced
 
     delta = sp.Dummy("_delta", real=True)
@@ -664,26 +682,28 @@ def _semialgebraic_certify_candidate(expr, variables, target, candidate, domain)
     # punctured delta-ball.  This is substantially smaller than asking CAD to
     # process the original forall x block together with graph variables.
     try:
-        obstruction = quantifier_eliminate(
+        obstruction = call_semialg(
+            quantifier_eliminate,
             sp.And(annulus, bad_set),
             quantifiers=[*(("exists", variable) for variable in variables)],
             variables=(epsilon, delta, *variables),
         )
     except (TypeError, ValueError, NotImplementedError, RuntimeError):
-        return None
+        return declined_closure
 
     quantified_matrix = sp.Implies(
         sp.Gt(epsilon, 0),
         sp.And(sp.Gt(delta, 0), sp.Not(obstruction)),
     )
     try:
-        certified = quantifier_eliminate(
+        certified = call_semialg(
+            quantifier_eliminate,
             quantified_matrix,
             quantifiers=[("forall", epsilon), ("exists", delta)],
             variables=(epsilon, delta),
         )
     except (TypeError, ValueError, NotImplementedError, RuntimeError):
-        return None
+        return declined_closure
     if certified in (sp.true, True):
         return (
             True,
@@ -702,4 +722,4 @@ def _semialgebraic_certify_candidate(expr, variables, target, candidate, domain)
                 value=candidate,
             ),
         )
-    return None
+    return declined_closure

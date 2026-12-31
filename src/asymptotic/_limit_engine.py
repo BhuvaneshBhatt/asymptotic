@@ -37,14 +37,27 @@ from ._limit_paths import (
     _expansion_path_conflict,
     _path_conflict,
 )
-from ._symbolic_policy import bounded_limit, bounded_refine
+from ._symbolic_policy import (
+    bounded_limit,
+    bounded_refine,
+    parameter_rational_limit,
+    unresolved_parameter_pole,
+)
 from .limit_models import (
     LimitEvidence,
     LimitStatus,
     SimultaneousLimitDoesNotExist,
     SimultaneousLimitResult,
 )
-from .limit_primitives import _normalize_variables, normalize_limit_target
+from .limit_primitives import (
+    _normalize_variables,
+    invalid_fixed_value,
+    lattice_coordinate,
+    normalize_limit_target,
+    real_coordinate_excluded,
+    split_coordinate_assumptions,
+    tail_domain,
+)
 from .proof_obligations import ObligationKind, ProofObligation
 
 
@@ -117,6 +130,116 @@ def _limit_impl(
     domain = bounded_refine(sp.sympify(domain), assumptions)
     variables = _normalize_variables(variables)
     raw_target = normalize_limit_target(variables, target)
+    from .coordinate_scale_germs import (
+        analytic_displacement_quotient,
+        coordinate_power_certificate,
+        logarithmic_domain_envelope,
+        radial_radical_defect,
+    )
+    from .special_function_boundary_germs import vanishing_coordinate_power
+    from .structured_domain_germs import (
+        monomial_graph_certificate,
+        radial_equality_certificate,
+        tube_limit_certificate,
+    )
+
+    if isinstance(original_expr, sp.Expr):
+        for provider in (
+            vanishing_coordinate_power,
+            coordinate_power_certificate,
+            analytic_displacement_quotient,
+            radial_radical_defect,
+            logarithmic_domain_envelope,
+            radial_equality_certificate,
+            monomial_graph_certificate,
+            tube_limit_certificate,
+        ):
+            certificate = provider(
+                original_expr, variables, raw_target, domain, assumptions
+            )
+            if certificate is not None:
+                from .path_limits import _value_or_result
+
+                return _value_or_result(
+                    _certified_germ_result(
+                        expr, original_expr, variables, raw_target, certificate, domain
+                    ),
+                    return_result,
+                )
+    from .local_radial_extensions import radial_extension
+    from .radial_boundary_germs import radial_boundary_certificate
+
+    boundary = radial_boundary_certificate(
+        original_expr, variables, raw_target, domain, assumptions
+    )
+    if boundary is None:
+        boundary = radial_extension(
+            original_expr, variables, raw_target, domain, assumptions
+        )
+    if boundary is not None:
+        from .path_limits import _value_or_result
+
+        result = _certified_germ_result(
+            expr, original_expr, variables, raw_target, boundary, domain
+        )
+        return _value_or_result(result, return_result)
+    from .absolute_value_germs import absolute_value_certificate
+
+    absolute = absolute_value_certificate(
+        original_expr, variables, raw_target, domain, assumptions
+    )
+    if absolute is not None:
+        result = _certified_germ_result(
+            expr, original_expr, variables, raw_target, absolute, domain
+        )
+        return result if return_result else result.value
+    from ._continuous_germs import continuous_germ
+
+    continuous = continuous_germ(expr, variables, raw_target, domain, assumptions)
+    if continuous is not None:
+        result = _certified_germ_result(
+            expr, original_expr, variables, raw_target, continuous, domain
+        )
+        return result if return_result else result.value
+    if (
+        domain is sp.true
+        and assumptions is sp.true
+        and 2 <= len(variables) <= 3
+        and not any(raw_target)
+        and original_expr.free_symbols == set(variables)
+        and original_expr.has(sp.exp, sp.sin, sp.cos, sp.tan, sp.log)
+        and not original_expr.has(sp.Float)
+        and sp.count_ops(original_expr) <= 40
+        and all(
+            v.assumptions0 == sp.Symbol(v.name, real=True).assumptions0
+            for v in variables
+        )
+    ):
+        from ._multivariate_analytic import uniform_analytic_quotient
+
+        jet = uniform_analytic_quotient(original_expr, variables)
+        if jet is not None:
+            certificate = (
+                LimitStatus.PROVED,
+                jet.value,
+                LimitEvidence(jet.method, jet.statement, value=jet.value),
+            )
+            result = _certified_germ_result(
+                expr, original_expr, variables, raw_target, certificate, domain
+            )
+            return result if return_result else result.value
+    from .principal_ray_germs import principal_ray_conflict
+
+    branch_conflict = principal_ray_conflict(
+        original_expr, variables, raw_target, domain, assumptions
+    )
+    if branch_conflict is not None:
+        from .path_limits import _value_or_result
+
+        result = _certified_germ_result(
+            expr, original_expr, variables, raw_target, branch_conflict, domain
+        )
+        return _value_or_result(result, return_result)
     from .periodic_approaches import hyperbolic_pole_conflict
 
     periodic = hyperbolic_pole_conflict(
@@ -142,7 +265,7 @@ def _limit_impl(
         radial = signed_power_vanishing_certificate(
             original_expr, variables, raw_target, domain, assumptions
         )
-    if radial is None and original_expr.has(sp.log):
+    if radial is None and original_expr.has(sp.log, sp.sin, sp.cos, sp.exp):
         radial = radial_pole_certificate(
             original_expr, variables, raw_target, domain, assumptions
         )
@@ -161,11 +284,18 @@ def _limit_impl(
             expr, original_expr, variables, raw_target, removable, domain
         )
         return result if return_result else result.value
-    from .inverse_pole_composition import inverse_pole_certificate
+    from .inverse_pole_composition import (
+        absolute_reciprocal_endpoint,
+        inverse_pole_certificate,
+    )
 
-    inverse = inverse_pole_certificate(
+    inverse = absolute_reciprocal_endpoint(
         original_expr, variables, raw_target, domain, assumptions
     )
+    if inverse is None:
+        inverse = inverse_pole_certificate(
+            original_expr, variables, raw_target, domain, assumptions
+        )
     if inverse is not None:
         result = _certified_germ_result(
             expr, original_expr, variables, raw_target, inverse, domain
@@ -174,6 +304,7 @@ def _limit_impl(
     from .attained_ray_germs import (
         elementary_ray_conflict,
         exponential_linear_pole_conflict,
+        logarithmic_level_conflict,
     )
     from .binomial_pole_witnesses import binomial_pole_conflict
     from .fractional_pole_witnesses import fractional_pole_conflict
@@ -199,6 +330,7 @@ def _limit_impl(
         signed_root_composition,
         rational_zero_composition,
         exponential_linear_pole_conflict,
+        logarithmic_level_conflict,
         binomial_pole_conflict,
         elementary_ray_conflict,
     ):
@@ -404,11 +536,11 @@ def _limit_impl(
             )
         except (
             ImportError,
-            ModuleNotFoundError,
             TypeError,
             ValueError,
             NotImplementedError,
             RuntimeError,
+            sp.PolynomialError,
         ):
             closure = None
         if closure is not None and not closure:
@@ -819,7 +951,14 @@ def _limit_impl(
             factor_limits.append(value)
         if separable:
             value = sp.Mul(*factor_limits)
-            if _resolved_limit_value(value, variables):
+            infinite = any(f.is_infinite is True for f in factor_limits)
+            zero_uncertain = any(
+                f.is_infinite is not True and f.is_zero is not False
+                for f in factor_limits
+            )
+            if _resolved_limit_value(value, variables) and not (
+                infinite and zero_uncertain
+            ):
                 result = SimultaneousLimitResult(
                     expr,
                     variables,
@@ -2381,7 +2520,6 @@ def _public_limit_impl(
     """
     if isinstance(variables, sp.Symbol):
         variables = (variables,)
-        target = (target,)
     vs = _normalize_variables(variables)
     from .multivariate_limits_advanced import (
         _normalize_extended_target,
@@ -2395,6 +2533,241 @@ def _public_limit_impl(
         sp.Rational(p) if isinstance(p, sp.Float) else p for p in extended_target
     )
     variables, target = vs, extended_target
+    expression, approach, hypotheses = map(sp.sympify, (expr, domain, assumptions))
+    original_domain = approach
+    approach, hypotheses = split_coordinate_assumptions(hypotheses, vs, approach)
+    approach = tail_domain(approach, vs, target)
+    domain, assumptions = approach, hypotheses
+    lattice_constraints = sp.And.make_args(sp.And(approach, hypotheses))
+    pinned = {
+        coordinate: point
+        for coordinate, point in zip(vs, target, strict=True)
+        if point.is_finite is True
+        and (
+            lattice_coordinate(coordinate, sp.And(approach, hypotheses))
+            or coordinate.is_zero is True
+            or sp.Q.zero(coordinate) in lattice_constraints
+        )
+    }
+    if (
+        approach is sp.false
+        or hypotheses is sp.false
+        or len(pinned) == len(vs)
+        or any(point.is_integer is not True for point in pinned.values())
+        or any(
+            any(
+                getattr(point, f"is_{property_name}", None) is (not required)
+                for property_name, required in coordinate.assumptions0.items()
+            )
+            or point.is_zero is not True
+            and sp.Q.zero(coordinate) in lattice_constraints
+            or point.is_even is not True
+            and (coordinate.is_even or sp.Q.even(coordinate) in lattice_constraints)
+            or point.is_odd is not True
+            and (coordinate.is_odd or sp.Q.odd(coordinate) in lattice_constraints)
+            for coordinate, point in pinned.items()
+        )
+        or any(
+            v not in pinned and real_coordinate_excluded(v, p, approach)
+            for v, p in zip(vs, target, strict=True)
+        )
+        or invalid_fixed_value(expression)
+    ):
+        reason = (
+            "incompatible_real_infinity_chart"
+            if len(vs) == 1
+            and target[0] in (sp.oo, -sp.oo)
+            and real_coordinate_excluded(vs[0], target[0])
+            else "empty_approach_contract"
+        )
+        return SimultaneousLimitResult(
+            expression,
+            vs,
+            target,
+            LimitStatus.UNKNOWN,
+            evidence=(
+                LimitEvidence(
+                    reason,
+                    "The coordinate restrictions or an identically undefined "
+                    "expression prevent a punctured approach.",
+                ),
+            ),
+            domain=approach,
+        )
+    if pinned:
+        from dataclasses import replace
+
+        from .path_limits import _value_or_result
+
+        active = tuple(v for v in vs if v not in pinned)
+        active_target = tuple(
+            p for v, p in zip(vs, target, strict=True) if v not in pinned
+        )
+        inner = _public_limit_impl(
+            expression.xreplace(pinned),
+            active,
+            active_target,
+            domain=approach.xreplace(pinned),
+            assumptions=hypotheses.xreplace(pinned),
+            return_result=True,
+            _recurrence_attempted=_recurrence_attempted,
+        )
+        if isinstance(inner, SimultaneousLimitResult):
+            fixed = tuple(pinned.items())
+            evidence = tuple(
+                replace(item, substitutions=(*item.substitutions, *fixed))
+                if item.substitutions
+                else item
+                for item in inner.evidence
+            )
+            return _value_or_result(
+                replace(
+                    inner,
+                    expression=expression,
+                    variables=vs,
+                    target=target,
+                    domain=original_domain,
+                    evidence=(
+                        LimitEvidence(
+                            "finite_lattice_coordinates",
+                            "Each finite lattice coordinate is fixed at its target "
+                            "throughout a sufficiently small neighborhood.",
+                            fixed,
+                        ),
+                        *evidence,
+                    ),
+                ),
+                return_result,
+            )
+        return inner
+    # Exact constant parameter equalities are substitutions, not asymptotic
+    # growth questions. Apply them before invoking generic infinity machinery.
+    if (
+        len(vs) == 2
+        and isinstance(expression, sp.Expr)
+        and any(p in (sp.oo, -sp.oo) for p in target)
+    ):
+        from .coordinate_scale_germs import (
+            joint_exponential_certificate,
+            separated_tail_certificate,
+        )
+
+        certificate = joint_exponential_certificate(
+            expression, vs, target, approach, hypotheses
+        )
+        if certificate is None:
+            certificate = separated_tail_certificate(
+                expression, vs, target, approach, hypotheses
+            )
+        if certificate is not None:
+            from .path_limits import _value_or_result
+
+            return _value_or_result(
+                _certified_germ_result(
+                    expression, expression, vs, target, certificate, approach
+                ),
+                return_result,
+            )
+    equality_substitution = {}
+    for clause in sp.And.make_args(sp.sympify(assumptions)):
+        if isinstance(clause, sp.Equality):
+            for parameter, value in (
+                (clause.lhs, clause.rhs),
+                (clause.rhs, clause.lhs),
+            ):
+                if (
+                    isinstance(parameter, sp.Symbol)
+                    and parameter not in vs
+                    and value.is_number is True
+                    and value.is_finite is True
+                ):
+                    if any(
+                        getattr(parameter, f"is_{name}") is True
+                        and getattr(value, f"is_{name}") is False
+                        for name in (
+                            "real",
+                            "integer",
+                            "even",
+                            "odd",
+                            "imaginary",
+                            "positive",
+                            "negative",
+                            "nonnegative",
+                            "nonpositive",
+                            "zero",
+                            "nonzero",
+                        )
+                    ):
+                        return SimultaneousLimitResult(
+                            expression,
+                            vs,
+                            target,
+                            LimitStatus.UNKNOWN,
+                            evidence=(
+                                LimitEvidence(
+                                    "incompatible_parameter_equality",
+                                    "The fixed parameter value contradicts its symbol assumptions.",
+                                ),
+                            ),
+                            domain=approach,
+                        )
+                    if (
+                        parameter in equality_substitution
+                        and equality_substitution[parameter] != value
+                    ):
+                        equality_substitution = {}
+                        break
+                    equality_substitution[parameter] = value
+    reduced_assumptions = sp.sympify(assumptions).xreplace(equality_substitution)
+    if equality_substitution and reduced_assumptions is not sp.S.false:
+        from dataclasses import replace
+
+        specialized = expression.xreplace(equality_substitution)
+        if specialized is sp.nan and any(
+            node.exp.is_negative is True
+            and node.base.xreplace(equality_substitution).is_zero is True
+            for node in expression.atoms(sp.Pow)
+        ):
+            return SimultaneousLimitResult(
+                expression,
+                vs,
+                extended_target,
+                LimitStatus.UNKNOWN,
+                evidence=(
+                    LimitEvidence(
+                        "empty_fixed_parameter_domain",
+                        "The fixed parameter equality makes a required denominator "
+                        "identically zero. No punctured approach exists on this fiber.",
+                    ),
+                ),
+                domain=approach,
+            )
+        r = _public_limit_impl(
+            specialized,
+            vs,
+            tuple(p.xreplace(equality_substitution) for p in extended_target),
+            domain=sp.sympify(domain).xreplace(equality_substitution),
+            assumptions=reduced_assumptions,
+            return_result=True,
+            _recurrence_attempted=_recurrence_attempted,
+        )
+        if isinstance(r, SimultaneousLimitResult):
+            r = replace(
+                r,
+                expression=sp.sympify(expr),
+                target=extended_target,
+                domain=sp.sympify(domain),
+            )
+            if return_result or r.status is LimitStatus.UNKNOWN:
+                return r
+            if r.status is LimitStatus.DOES_NOT_EXIST:
+                raise SimultaneousLimitDoesNotExist(
+                    "parameter-equality-normalized limit has incompatible sides"
+                )
+            return r.value
+        return r
+    from .attained_ray_germs import affine_phase_at_infinity
+    from .local_radial_extensions import mixed_radical_phase_conflict
     from .periodic_approaches import square_wave_infinite_conflict
 
     periodic = square_wave_infinite_conflict(
@@ -2404,6 +2777,18 @@ def _public_limit_impl(
         sp.sympify(domain),
         sp.sympify(assumptions),
     )
+    if periodic is None:
+        periodic = affine_phase_at_infinity(
+            sp.sympify(expr),
+            vs,
+            extended_target,
+            sp.sympify(domain),
+            sp.sympify(assumptions),
+        )
+    if periodic is None:
+        periodic = mixed_radical_phase_conflict(
+            expression, vs, extended_target, approach, hypotheses
+        )
     if periodic is not None:
         from .path_limits import _value_or_result
 
@@ -2435,6 +2820,13 @@ def _public_limit_impl(
             ),
             domain=sp.sympify(domain),
         )
+    from .parameter_local_extensions import parameter_local_extension
+
+    parameter_cells = parameter_local_extension(
+        expression, vs, extended_target, approach, hypotheses
+    )
+    if parameter_cells is not None:
+        return parameter_cells if return_result else parameter_cells.mathematical_value
     if len(vs) == 1:
         from .parameter_special_germs import special_parameter_limit
 
@@ -2617,6 +3009,289 @@ def _public_limit_impl(
             vs,
             sp.sympify(domain),
         )
+    if len(vs) == 1:
+        from .coordinate_scale_germs import reciprocal_absolute_power_certificate
+        from .dilogarithm_tail_germs import paired_dilogarithm_tail_certificate
+        from .discontinuous_tail_germs import (
+            finite_fractional_part_certificate,
+            fractional_phase_certificate,
+        )
+        from .finite_sum_germs import finite_sum_tail_certificate
+        from .integral_definition_germs import (
+            laplace_endpoint_certificate,
+            reduce_finite_elementary_integrals,
+            rescaled_integral_certificate,
+        )
+        from .local_limit_extensions import (
+            inner_rational_limit,
+            local_limit_extension,
+            remove_isolated_overrides,
+            remove_vanishing_orders,
+        )
+        from .log_tail_composition import exponential_over_log_zero
+        from .phase_difference_germs import phase_difference_certificate
+        from .reference_tail_germs import elementary_tail_certificate
+        from .special_function_boundary_germs import (
+            algebraic_product_tail,
+            elliptic_characteristic_certificate,
+            fixed_negative_binomial_certificate,
+            imaginary_elliptic_envelope,
+            laguerre_saddle_correction,
+            nested_positive_infinity_certificate,
+            polygamma_order_tail,
+            product_parameter_boundary,
+            symmetric_shi_log_certificate,
+        )
+        from .special_function_tail_corrections import (
+            gamma_product_tail_correction,
+            lambert_branch_correction,
+            lambert_regular_correction,
+            matched_special_function_correction,
+            negative_dilogarithm_tail_correction,
+        )
+        from .sympy_limit_contracts import (
+            affine_inverse_cosine_power,
+            cancel_exponential_waves,
+            denest_positive_powers,
+            inverse_trig_cut_certificate,
+            oscillatory_power_envelope,
+            principal_power_envelope,
+        )
+        from .zeta_gamma_limit_germs import (
+            dirichlet_zeta_tail_certificate,
+            q_digamma_certificate,
+            riemann_siegel_certificate,
+        )
+
+        expression, hypotheses = sp.sympify(expr), sp.sympify(assumptions)
+        transformed = inner_rational_limit(expression, vs[0])
+        if transformed is None:
+            transformed = remove_isolated_overrides(expression, vs[0])
+        if transformed is None:
+            transformed = remove_vanishing_orders(
+                expression, vs[0], extended_target[0], sp.sympify(domain), hypotheses
+            )
+        if transformed is None:
+            elementary_form = reduce_finite_elementary_integrals(expression, vs[0])
+            elementary_form = cancel_exponential_waves(elementary_form, vs[0])
+            elementary_form = denest_positive_powers(
+                elementary_form, vs[0], extended_target[0], sp.sympify(domain)
+            )
+            if elementary_form != expression and not elementary_form.has(
+                sp.nan, sp.zoo
+            ):
+                transformed = elementary_form
+        if transformed is not None:
+            from dataclasses import replace
+
+            from .path_limits import _value_or_result
+
+            result = _public_limit_impl(
+                transformed,
+                vs,
+                extended_target,
+                domain=domain,
+                assumptions=assumptions,
+                return_result=True,
+                _recurrence_attempted=_recurrence_attempted,
+            )
+            if isinstance(result, SimultaneousLimitResult):
+                evidence = LimitEvidence(
+                    "local_definition_reduction",
+                    "The reduction preserves the limit on the punctured domain "
+                    "by an exact identity, continuity of an inner rational germ, "
+                    "or a vanishing additive remainder.",
+                    value=transformed,
+                )
+                return _value_or_result(
+                    replace(
+                        result,
+                        expression=expression,
+                        evidence=(evidence, *result.evidence),
+                    ),
+                    return_result,
+                )
+        elementary = None
+        for provider in (
+            finite_sum_tail_certificate,
+            matched_special_function_correction,
+            exponential_over_log_zero,
+            principal_power_envelope,
+            oscillatory_power_envelope,
+            inverse_trig_cut_certificate,
+            affine_inverse_cosine_power,
+            gamma_product_tail_correction,
+            lambert_branch_correction,
+            lambert_regular_correction,
+            negative_dilogarithm_tail_correction,
+            rescaled_integral_certificate,
+            laplace_endpoint_certificate,
+            reciprocal_absolute_power_certificate,
+            finite_fractional_part_certificate,
+            fractional_phase_certificate,
+            phase_difference_certificate,
+            elementary_tail_certificate,
+            q_digamma_certificate,
+            dirichlet_zeta_tail_certificate,
+            riemann_siegel_certificate,
+            paired_dilogarithm_tail_certificate,
+            elliptic_characteristic_certificate,
+            fixed_negative_binomial_certificate,
+            algebraic_product_tail,
+            polygamma_order_tail,
+            product_parameter_boundary,
+            imaginary_elliptic_envelope,
+            laguerre_saddle_correction,
+            nested_positive_infinity_certificate,
+            symmetric_shi_log_certificate,
+            local_limit_extension,
+        ):
+            elementary = provider(
+                expression, vs[0], extended_target[0], sp.sympify(domain), hypotheses
+            )
+            if elementary is not None:
+                break
+        if elementary is not None:
+            from .path_limits import _value_or_result
+
+            result = _certified_germ_result(
+                expression,
+                expression,
+                vs,
+                extended_target,
+                elementary,
+                sp.sympify(domain),
+            )
+            return _value_or_result(result, return_result)
+    if len(vs) == 1 and sp.sympify(domain) is sp.S.true:
+        variable, point = vs[0], extended_target[0]
+        expression, hypotheses = sp.sympify(expr), sp.sympify(assumptions)
+        guarded = parameter_rational_limit(expression, variable, point, "+", hypotheses)
+        if guarded is not None:
+            value, obligation = guarded
+            if (
+                value is not None
+                and point not in (sp.oo, -sp.oo)
+                and not (
+                    point == 0 and (variable.is_positive or variable.is_nonnegative)
+                )
+            ):
+                left = parameter_rational_limit(
+                    expression, variable, point, "-", hypotheses
+                )
+                if (
+                    left is None
+                    or left[0] is None
+                    or _exact_equal(value, left[0]) is not True
+                ):
+                    value = None
+            result = SimultaneousLimitResult(
+                expression,
+                vs,
+                extended_target,
+                LimitStatus.UNKNOWN if value is None else LimitStatus.PROVED,
+                value,
+                (
+                    LimitEvidence(
+                        "parameter_rational_denominator",
+                        "The limit is determined only after the denominator's first surviving coefficient is established.",
+                        value=value,
+                    ),
+                ),
+                vs,
+                sp.S.true,
+                obligations=()
+                if value is not None
+                else (
+                    ProofObligation(
+                        ObligationKind.PARAMETER_ORDER,
+                        "Resolve the leading denominator coefficient and evaluate any vanishing parameter fiber.",
+                        expression=str(obligation),
+                    ),
+                ),
+            )
+            return result if return_result or value is None else value
+        obligation = unresolved_parameter_pole(
+            expression, variable, point, "+", assumptions=hypotheses
+        )
+        if obligation is not None:
+            return SimultaneousLimitResult(
+                expression,
+                vs,
+                extended_target,
+                LimitStatus.UNKNOWN,
+                evidence=(
+                    LimitEvidence(
+                        "nested_parameter_pole",
+                        "A fixed parameter can move an inner reciprocal onto a pole before the outer function is evaluated.",
+                    ),
+                ),
+                reduced_variables=vs,
+                obligations=(
+                    ProofObligation(
+                        ObligationKind.PARAMETER_ORDER,
+                        "Resolve the inner denominator on each admissible parameter fiber.",
+                        expression=str(obligation),
+                    ),
+                ),
+            )
+    expression = sp.sympify(expr)
+    if len(vs) == 1 and expression.has(sp.log):
+        from .log_tail_composition import logarithmic_tail_certificate
+        from .path_limits import _value_or_result
+
+        log_germ = logarithmic_tail_certificate(
+            expression,
+            vs[0],
+            extended_target[0],
+            sp.sympify(domain),
+            sp.sympify(assumptions),
+        )
+        if log_germ is not None:
+            result = _certified_germ_result(
+                expression,
+                expression,
+                vs,
+                extended_target,
+                log_germ,
+                sp.sympify(domain),
+            )
+            return _value_or_result(result, return_result)
+        from ._series_germ import unresolved_logarithmic_fiber
+
+        variable, point = vs[0], extended_target[0]
+        parameter_assumptions = sp.And(sp.sympify(assumptions), sp.sympify(domain))
+        directions = (
+            ("+",)
+            if point in (sp.oo, -sp.oo) or (point == 0 and variable.is_nonnegative)
+            else ("+", "-")
+        )
+        if any(
+            unresolved_logarithmic_fiber(
+                expression, variable, point, parameter_assumptions, d
+            )
+            for d in directions
+        ):
+            return SimultaneousLimitResult(
+                expression,
+                vs,
+                extended_target,
+                LimitStatus.UNKNOWN,
+                evidence=(
+                    LimitEvidence(
+                        "logarithmic_parameter_fiber",
+                        "A parameter can change the leading order of a logarithm argument.",
+                    ),
+                ),
+                reduced_variables=vs,
+                domain=sp.sympify(domain),
+                obligations=(
+                    ProofObligation(
+                        ObligationKind.PARAMETER_ORDER,
+                        "Establish stable leading order on the logarithmic parameter fibers.",
+                    ),
+                ),
+            )
     from .parameter_conditions import conditional_growth_certificate
 
     growth = (
@@ -2946,56 +3621,6 @@ def _public_limit_impl(
                 sp.S.true,
             )
             return result if return_result else value
-    # Exact constant parameter equalities are substitutions, not asymptotic
-    # growth questions. Apply them before invoking generic infinity machinery.
-    equality_substitution = {}
-    for clause in sp.And.make_args(sp.sympify(assumptions)):
-        if isinstance(clause, sp.Equality):
-            for parameter, value in (
-                (clause.lhs, clause.rhs),
-                (clause.rhs, clause.lhs),
-            ):
-                if (
-                    isinstance(parameter, sp.Symbol)
-                    and parameter not in vs
-                    and value.is_number is True
-                    and value.is_finite is True
-                ):
-                    if (
-                        parameter in equality_substitution
-                        and equality_substitution[parameter] != value
-                    ):
-                        equality_substitution = {}
-                        break
-                    equality_substitution[parameter] = value
-    reduced_assumptions = sp.sympify(assumptions).xreplace(equality_substitution)
-    if equality_substitution and reduced_assumptions is not sp.S.false:
-        from dataclasses import replace
-
-        r = _public_limit_impl(
-            sp.sympify(expr).xreplace(equality_substitution),
-            vs,
-            tuple(p.xreplace(equality_substitution) for p in extended_target),
-            domain=sp.sympify(domain).xreplace(equality_substitution),
-            assumptions=reduced_assumptions,
-            return_result=True,
-            _recurrence_attempted=_recurrence_attempted,
-        )
-        if isinstance(r, SimultaneousLimitResult):
-            r = replace(
-                r,
-                expression=sp.sympify(expr),
-                target=extended_target,
-                domain=sp.sympify(domain),
-            )
-            if return_result or r.status is LimitStatus.UNKNOWN:
-                return r
-            if r.status is LimitStatus.DOES_NOT_EXIST:
-                raise SimultaneousLimitDoesNotExist(
-                    "parameter-equality-normalized limit has incompatible sides"
-                )
-            return r.value
-        return r
     # Assumption-proved signs are encoded in temporary parameters so native
     # local algebra cannot discard them. Map all output data back.
     if sp.sympify(assumptions) is not sp.S.true:
@@ -3145,15 +3770,17 @@ def _public_limit_impl(
             sp.sympify(domain),
         )
     if len(vs) == 1 and isinstance(sp.sympify(expr), sp.Expr):
+        from .evaluation import proof_stage
         from .limit_certificates import scalar_limit_certificate
 
-        certificate = scalar_limit_certificate(
-            sp.sympify(expr),
-            vs[0],
-            extended_target[0],
-            sp.sympify(domain),
-            sp.sympify(assumptions),
-        )
+        with proof_stage("scalar_certificates"):
+            certificate = scalar_limit_certificate(
+                sp.sympify(expr),
+                vs[0],
+                extended_target[0],
+                sp.sympify(domain),
+                sp.sympify(assumptions),
+            )
         if certificate is not None:
             status, value, evidence = certificate
             certificate_evidence = (
@@ -3584,12 +4211,58 @@ def _public_limit_impl(
 
 
 def limit(
-    expr, variables, target, *, domain=True, assumptions=True, return_result=False
+    expr,
+    variables,
+    target,
+    *,
+    domain=True,
+    assumptions=True,
+    analytic_functions=(),
+    return_result=False,
+    budget=None,
+    diagnostics=False,
 ):
-    """Compute a proof-aware limit within a shared call-scoped analysis context."""
+    """Compute a proof-aware limit with optional call-scoped analytic heads.
+
+    Declared analytic functions can certify a finite multivariate radial pole
+    on the parameter fiber where its limiting numerator is nonzero.
+    Supplying an EvaluationBudget or requesting diagnostics returns an
+    EvaluationResult containing the structured limit and executed stages.
+    """
     from .limit_planner import limit_analysis_context
 
+    if budget is not None or diagnostics:
+        from .evaluation import analyze
+
+        return analyze(
+            limit,
+            expr,
+            variables,
+            target,
+            domain=domain,
+            assumptions=assumptions,
+            analytic_functions=analytic_functions,
+            return_result=True,
+            budget=budget,
+        )
     with limit_analysis_context():
+        if analytic_functions:
+            from .analytic_limits import analytic_radial_pole
+            from .multivariate_limits_advanced import _normalize_extended_target
+            from .path_limits import _value_or_result
+
+            axes = _normalize_variables(variables)
+            endpoint = _normalize_extended_target(axes, target)
+            result = analytic_radial_pole(
+                sp.sympify(expr),
+                axes,
+                endpoint,
+                sp.sympify(domain),
+                sp.sympify(assumptions),
+                analytic_functions,
+            )
+            if result is not None:
+                return _value_or_result(result, return_result)
         return _public_limit_impl(
             expr,
             variables,

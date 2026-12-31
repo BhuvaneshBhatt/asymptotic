@@ -15,6 +15,7 @@ from ._multivariate_germ import (
     _shift,
     isolated_zero_certificate,
 )
+from ._semialg_backend import call_semialg
 
 
 def _cheap_lagrange_critical_path_certificate(expr, variables, target):
@@ -132,8 +133,11 @@ def general_lojasiewicz_exponent(expr, variables, target, *, max_exponent=24):
         formula = sp.And(sp.Gt(c, 0), sp.Gt(delta, 0), implication)
         quantifiers = [("exists", c), ("exists", delta), *(("forall", x) for x in u)]
         try:
-            q = quantifier_eliminate(
-                formula, quantifiers=quantifiers, variables=(c, delta, *u)
+            q = call_semialg(
+                quantifier_eliminate,
+                formula,
+                quantifiers=quantifiers,
+                variables=(c, delta, *u),
             )
         except (
             ArithmeticError,
@@ -194,7 +198,8 @@ def general_isolated_zero_certificate(expr, variables, target):
     try:
         from semialg import quantifier_eliminate
 
-        q = quantifier_eliminate(
+        q = call_semialg(
+            quantifier_eliminate,
             sp.And(sp.Gt(delta, 0), body),
             quantifiers=[("exists", delta), *(("forall", x) for x in u)],
             variables=(delta, *u),

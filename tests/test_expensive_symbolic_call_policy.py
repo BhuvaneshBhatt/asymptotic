@@ -51,6 +51,5 @@ def test_remaining_direct_generic_sympy_calls_are_explicitly_audited():
     assert observed == {
         "multiseries.py": {"integrate"},
         "nested.py": {"integrate"},
-        "remainder.py": {"integrate"},
         "olver_coefficients.py": {"integrate"},
     }

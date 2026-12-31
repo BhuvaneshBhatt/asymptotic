@@ -46,10 +46,19 @@ def _split_relations(system):
         if isinstance(rel, sp.Equality):
             equations.append(sp.expand(rel.lhs - rel.rhs))
         elif isinstance(
-            rel, (sp.StrictGreaterThan, sp.GreaterThan, sp.StrictLessThan, sp.LessThan)
+            rel,
+            (
+                sp.StrictGreaterThan,
+                sp.GreaterThan,
+                sp.StrictLessThan,
+                sp.LessThan,
+                sp.Unequality,
+            ),
         ):
             inequalities.append(rel)
-        else:
+        elif rel is sp.false:
+            equations.append(sp.S.One)
+        elif rel is not sp.true:
             equations.append(rel)
     return equations, inequalities
 
@@ -131,6 +140,12 @@ def _limit_decision(
 
 def _inequality_decision(rel, sol, ctx, assumptions=sp.S.true):
     diff = sp.refine(sp.sympify(rel.lhs - rel.rhs).subs(sol), assumptions)
+    if isinstance(rel, sp.Unequality):
+        direct = _assumption_query(sp.Ne(diff, 0), assumptions)
+        if direct is not None:
+            return direct
+        sign = ctx.eventual_sign(diff)
+        return sign != 0 if sign is not None else None
     if isinstance(rel, sp.StrictGreaterThan):
         direct = _assumption_query(sp.Q.positive(diff), assumptions)
         if direct is True:
@@ -310,9 +325,43 @@ def solve(
         if isinstance(variables, (list, tuple, sp.Tuple))
         else (variables,)
     )
+    from ._series_germ import specialize_germ_parameters
+
+    if not isinstance(parameter, sp.Symbol) or any(
+        not isinstance(v, sp.Symbol) for v in variables
+    ):
+        raise TypeError("solve variables and parameter must be symbols")
+    if parameter in variables or len(set(variables)) != len(variables):
+        raise ValueError("solve variables and parameter must be distinct")
     equations, inequalities = _split_relations(system)
-    ctx = AsymptoticContext(parameter, point=point)
+    assumptions, point = sp.sympify(assumptions), sp.sympify(point)
+    selected_limits = dict(limits or {})
+    packed, point, assumptions = specialize_germ_parameters(
+        sp.Tuple(
+            sp.Tuple(*equations),
+            sp.Tuple(*inequalities),
+            sp.Tuple(*selected_limits.values()),
+        ),
+        parameter,
+        point,
+        assumptions,
+        protected=variables,
+    )
+    equations, inequalities, limit_values = packed
+    limits = dict(zip(selected_limits, limit_values, strict=True))
+    equations = tuple(eq for eq in equations if eq.is_zero is not True)
+    if (
+        assumptions is sp.false
+        or sp.false in inequalities
+        or any(eq.is_number and eq.is_zero is False for eq in equations)
+    ):
+        return SolveResult((), parameter, point, "EXACT", "inconsistent-system")
+    inequalities = tuple(rel for rel in inequalities if rel is not sp.true)
+    if not equations:
+        return SolveResult((), parameter, point, "UNKNOWN", "underdetermined-system")
+    ctx = AsymptoticContext(parameter, point=point, assumptions=assumptions)
     branches = []
+    content_guard = None
     multiplicities: dict[tuple[tuple[sp.Symbol, sp.Expr], ...], int] = {}
 
     polynomial_case = (
@@ -343,7 +392,12 @@ def solve(
             and equations[0].is_polynomial(variables[0])
         ):
             y = variables[0]
-            _, factors = sp.factor_list(equations[0], y)
+            content, factors = sp.factor_list(equations[0], y)
+            if content.is_zero is not False and (
+                _assumption_query(sp.Ne(content, 0), assumptions) is not True
+                and ctx.eventual_sign(content) not in (-1, 1)
+            ):
+                content_guard = sp.Ne(content, 0)
             sols = []
             for factor, multiplicity in factors:
                 values = bounded_solve_one(factor, y, allow_general=True) or ()
@@ -365,7 +419,7 @@ def solve(
             if key in seen:
                 continue
             seen.add(key)
-            cond = []
+            cond = [] if content_guard is None else [content_guard]
             rejected = False
             for v in variables:
                 if v not in sol:
@@ -445,7 +499,11 @@ def solve(
             u = sp.Dummy("u", positive=True)
             p_sub = 1 / u if point is sp.oo else -1 / u
             eq = sp.together(equations[0].subs({parameter: p_sub, y: y_sub}))
-            eq = sp.fraction(eq)[0]
+            eq, denominator = sp.fraction(eq)
+            if denominator.has(local_y):
+                return SolveResult(
+                    (), parameter, point, "UNKNOWN", "implicit-denominator"
+                )
             found = implicit(
                 eq,
                 local_y,
@@ -489,7 +547,11 @@ def solve(
                     )
         else:
             eq = sp.together(equations[0].subs(y, y_sub))
-            eq = sp.fraction(eq)[0]
+            eq, denominator = sp.fraction(eq)
+            if denominator.has(local_y):
+                return SolveResult(
+                    (), parameter, point, "UNKNOWN", "implicit-denominator"
+                )
             found = implicit(
                 eq,
                 local_y,

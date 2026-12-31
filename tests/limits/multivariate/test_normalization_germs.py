@@ -103,6 +103,8 @@ def test_normalized_values(expr, target, value):
     ],
 )
 def test_normalized_conflicts(expr, target):
+    from asymptotic.reference_normalization import scalar_reference_equal
+
     result = limit(expr, (x, y), target, return_result=True)
     assert result.status is LimitStatus.DOES_NOT_EXIST
     witnesses = [e for e in result.evidence if e.method.startswith("attained_")]
@@ -125,7 +127,7 @@ def test_normalized_conflicts(expr, target):
                 .rewrite(sp.floor)
             )
             along = sp.simplify(along)
-        assert sp.limit(along, index, sp.oo) == evidence.value
+        assert scalar_reference_equal(sp.limit(along, index, sp.oo), evidence.value)
         for n in (2, 5, 20):
             assert along.subs(index, n).has(sp.nan, sp.zoo) is False
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 
 import sympy as sp
@@ -9,6 +9,105 @@ import sympy as sp
 from ._power_simplify import analytic_powsimp
 from ._symbolic_errors import SYMBOLIC_ERRORS
 from .context import AsymptoticContext, AsymptoticGrowthComparison, context_for
+
+
+@dataclass(frozen=True)
+class FiniteErrorBound:
+    """Absolute error bounded by constant times the magnitude of scale.
+
+    At positive infinity cutoff is a lower threshold. At negative infinity
+    it is an upper threshold. At finite points it bounds the positive
+    distance to the point on the specified side.
+    """
+
+    parameter: sp.Symbol
+    point: sp.Expr
+    scale: sp.Expr
+    constant: sp.Expr
+    cutoff: sp.Expr
+    direction: str | None = None
+    conditions: tuple[sp.Basic, ...] = ()
+
+    def __post_init__(self):
+        if self.direction not in (None, "+", "-"):
+            raise ValueError("the error-bound direction must be '+' or '-'")
+
+    def at(self, value, *, substitutions=None) -> sp.Expr:
+        """Evaluate the absolute error envelope at a proved admissible point."""
+        from ._symbolic_policy import bounded_assumption_entails
+
+        values = {**(substitutions or {}), self.parameter: sp.sympify(value)}
+        x = values[self.parameter]
+        # Conditions simplified when a symbol was constructed still constrain
+        # later substitutions, including parity and the sign of other parameters.
+        domains = (
+            "integer",
+            "even",
+            "odd",
+            "nonzero",
+            "nonnegative",
+            "nonpositive",
+            "positive",
+            "negative",
+            "real",
+            "finite",
+        )
+        if (
+            x.is_finite is not True
+            or x.is_real is not True
+            or any(
+                getattr(sp.sympify(entry), f"is_{domain}") is not True
+                for symbol, entry in values.items()
+                if isinstance(symbol, sp.Symbol)
+                for domain in domains
+                if getattr(symbol, f"is_{domain}") is True
+            )
+        ):
+            raise ValueError("the error-bound point must be finite and real")
+        point, cutoff = (
+            sp.sympify(item).subs(values, simultaneous=True)
+            for item in (self.point, self.cutoff)
+        )
+        if point is sp.oo:
+            inside = x >= cutoff
+        elif point is -sp.oo:
+            inside = x <= cutoff
+        else:
+            distance = point - x if self.direction == "-" else x - point
+            inside = sp.And(distance > 0, distance <= cutoff)
+        checks = (
+            inside,
+            *(
+                sp.sympify(condition).subs(values, simultaneous=True)
+                for condition in self.conditions
+            ),
+        )
+        if any(
+            bounded_assumption_entails(condition, sp.true) is not True
+            for condition in checks
+        ):
+            raise ValueError("the value does not satisfy the error-bound domain")
+        constant, scale = (
+            sp.sympify(item).subs(values, simultaneous=True)
+            for item in (self.constant, self.scale)
+        )
+        if constant.is_nonnegative is not True or scale.is_finite is not True:
+            raise ValueError(
+                "error envelope must be finite with a nonnegative constant"
+            )
+        return constant * sp.Abs(scale)
+
+    def include_defect(self, defect) -> FiniteErrorBound:
+        """Keep a finite-input bound after discarding a known expression."""
+        if sp.count_ops(defect) <= 70:
+            defect = sp.expand(defect)
+        if defect == 0:
+            return self
+        return replace(
+            self,
+            scale=self.constant * sp.Abs(self.scale) + sp.Abs(defect),
+            constant=sp.S.One,
+        )
 
 
 class RemainderKind(Enum):
@@ -51,9 +150,12 @@ class Remainder:
     scale: sp.Expr | None = None
     exact_expression: sp.Expr | None = None
     provenance: tuple[RemainderProvenance, ...] = ()
+    direction: str | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "point", sp.sympify(self.point))
+        if self.direction not in (None, "+", "-"):
+            raise ValueError("the remainder direction must be '+' or '-'")
         if self.scale is not None:
             object.__setattr__(self, "scale", analytic_powsimp(sp.sympify(self.scale)))
         if self.exact_expression is not None:
@@ -69,9 +171,14 @@ class Remainder:
                 raise ValueError(
                     "an exact-zero remainder cannot have a nonzero exact expression"
                 )
+            object.__setattr__(self, "exact_expression", sp.S.Zero)
         elif self.kind in (RemainderKind.BIG_O, RemainderKind.LITTLE_O):
-            if self.scale is None or sp.sympify(self.scale).is_zero is True:
-                raise ValueError("O/o remainders require a nonzero scale")
+            if (
+                self.scale is None
+                or self.scale.is_zero is True
+                or self.scale.has(sp.nan, sp.zoo, sp.oo, -sp.oo)
+            ):
+                raise ValueError("O/o remainders require a defined nonzero scale")
 
     @classmethod
     def exact_zero(
@@ -80,6 +187,7 @@ class Remainder:
         point: sp.Expr,
         *,
         source: str = "exact finite representation",
+        direction: str | None = None,
     ) -> Remainder:
         return cls(
             variable,
@@ -87,6 +195,7 @@ class Remainder:
             RemainderKind.EXACT,
             exact_expression=sp.S.Zero,
             provenance=(RemainderProvenance(source),),
+            direction=direction,
         )
 
     @classmethod
@@ -162,18 +271,30 @@ class Remainder:
         return f"{op}({sp.sstr(self.scale)})"
 
     def with_provenance(self, source: str, note: str | None = None) -> Remainder:
-        return Remainder(
-            self.variable,
-            self.point,
-            self.kind,
-            self.scale,
-            self.exact_expression,
-            self.provenance + (RemainderProvenance(source, note),),
+        return replace(
+            self, provenance=self.provenance + (RemainderProvenance(source, note),)
         )
 
     def _check_compatible(self, other: Remainder) -> None:
         if self.variable != other.variable or self.point != other.point:
             raise ValueError("remainders use different variables or asymptotic points")
+        if self.point not in (sp.oo, -sp.oo) and (self.direction or "+") != (
+            other.direction or "+"
+        ):
+            raise ValueError("remainders use different directions of approach")
+
+    def _context(self, context):
+        """Keep certificate replay on the side where the error was proved."""
+        if context is not None and (
+            self.point not in (sp.oo, -sp.oo)
+            and context.direction != (self.direction or "+")
+        ):
+            raise ValueError("context uses a different direction of approach")
+        if context is None and self.direction is not None:
+            return AsymptoticContext(
+                self.variable, self.point, direction=self.direction
+            )
+        return context_for(self.variable, self.point, context)
 
     def check(self, *, context: AsymptoticContext | None = None) -> bool | None:
         """Replay a remainder certificate when the exact error is available.
@@ -182,13 +303,11 @@ class Remainder:
         certified symbolically rather than upgrading uncertainty to success.
         """
 
-        if context is not None:
-            context_for(self.variable, self.point, context)
+        ctx = self._context(context)
         if self.kind is RemainderKind.EXACT:
             return True
         if self.kind is RemainderKind.UNKNOWN or self.exact_expression is None:
             return None
-        ctx = context_for(self.variable, self.point, context)
         ratio = sp.simplify(self.exact_expression / sp.sympify(self.scale))
         try:
             lim = ctx.limit(sp.Abs(ratio))
@@ -216,16 +335,14 @@ class Remainder:
             else analytic_powsimp(factor * self.exact_expression)
         )
         if factor.is_zero is True or self.kind is RemainderKind.EXACT:
-            return Remainder.exact_zero(
-                self.variable, self.point, source="scaled exact remainder"
+            return replace(
+                Remainder.exact_zero(
+                    self.variable, self.point, source="scaled exact remainder"
+                ),
+                direction=self.direction,
             )
         if self.kind is RemainderKind.UNKNOWN:
-            return Remainder.unknown(
-                self.variable,
-                self.point,
-                exact_expression=exact,
-                source="scaling preserves an unknown bound",
-            )
+            return replace(self, exact_expression=exact)
         return Remainder(
             self.variable,
             self.point,
@@ -233,6 +350,7 @@ class Remainder:
             analytic_powsimp(factor * sp.sympify(self.scale)),
             exact,
             self.provenance + (RemainderProvenance("exact scaling"),),
+            self.direction,
         )
 
     def product(self, other: Remainder) -> Remainder:
@@ -245,15 +363,23 @@ class Remainder:
             else None
         )
         if self.is_exact or other.is_exact:
-            return Remainder.exact_zero(
-                self.variable, self.point, source="product with exact-zero remainder"
+            return replace(
+                Remainder.exact_zero(
+                    self.variable,
+                    self.point,
+                    source="product with exact-zero remainder",
+                ),
+                direction=self.direction,
             )
         if self.kind is RemainderKind.UNKNOWN or other.kind is RemainderKind.UNKNOWN:
-            return Remainder.unknown(
-                self.variable,
-                self.point,
-                exact_expression=exact,
-                source="product contains unknown remainder",
+            return replace(
+                Remainder.unknown(
+                    self.variable,
+                    self.point,
+                    exact_expression=exact,
+                    source="product contains unknown remainder",
+                ),
+                direction=self.direction,
             )
         kind = (
             RemainderKind.LITTLE_O
@@ -269,6 +395,7 @@ class Remainder:
             self.provenance
             + other.provenance
             + (RemainderProvenance("remainder product rule"),),
+            self.direction,
         )
 
     def add(
@@ -295,6 +422,7 @@ class Remainder:
                 other.scale,
                 exact,
                 self.provenance + other.provenance,
+                self.direction,
             )
         if other.is_exact:
             if exact is None:
@@ -306,16 +434,20 @@ class Remainder:
                 self.scale,
                 exact,
                 self.provenance + other.provenance,
+                self.direction,
             )
         if self.kind is RemainderKind.UNKNOWN or other.kind is RemainderKind.UNKNOWN:
-            return Remainder.unknown(
-                self.variable,
-                self.point,
-                exact_expression=exact,
-                source="sum contains unknown remainder",
+            return replace(
+                Remainder.unknown(
+                    self.variable,
+                    self.point,
+                    exact_expression=exact,
+                    source="sum contains unknown remainder",
+                ),
+                direction=self.direction,
             )
 
-        ctx = context_for(self.variable, self.point, context)
+        ctx = self._context(context)
         relation, _ = ctx.compare_growth(
             sp.Abs(sp.sympify(self.scale)), sp.Abs(sp.sympify(other.scale))
         )
@@ -326,11 +458,17 @@ class Remainder:
         elif relation is AsymptoticGrowthComparison.SAME_ORDER:
             dominant = self
         else:
-            return Remainder.unknown(
+            return Remainder(
                 self.variable,
                 self.point,
+                RemainderKind.UNKNOWN,
                 exact_expression=exact,
-                source="remainder scales are not comparably certified",
+                direction=self.direction,
+                provenance=(
+                    RemainderProvenance(
+                        "remainder scales are not comparably certified"
+                    ),
+                ),
             )
 
         if relation is AsymptoticGrowthComparison.SAME_ORDER:
@@ -352,6 +490,7 @@ class Remainder:
             self.provenance
             + other.provenance
             + (RemainderProvenance("remainder sum rule"),),
+            self.direction,
         )
 
     def _verified_transform(
@@ -364,8 +503,13 @@ class Remainder:
         prefer_little_o: bool = False,
     ) -> Remainder:
         """Build a transformed certificate only when its bound replays."""
-        if self.is_exact:
-            return Remainder.exact_zero(self.variable, self.point, source=source)
+        if self.is_exact or exact_expression == 0:
+            return replace(
+                Remainder.exact_zero(self.variable, self.point, source=source),
+                direction=self.direction,
+            )
+        if scale == 0:
+            scale = None
         if scale is None or exact_expression is None:
             return Remainder.unknown(
                 self.variable,
@@ -381,6 +525,7 @@ class Remainder:
             scale,
             exact_expression,
             self.provenance + (RemainderProvenance(source),),
+            self.direction,
         )
         if candidate.check(context=context) is True:
             return candidate
@@ -414,6 +559,7 @@ class Remainder:
                 self.variable,
                 self.point,
                 source="analytic composition of exact remainder",
+                direction=self.direction,
             )
         if self.scale is None:
             return Remainder.unknown(
@@ -422,8 +568,6 @@ class Remainder:
                 exact_expression=exact,
                 source="analytic composition lacks input scale",
             )
-        derivative = sp.diff(function(sp.Dummy("_z")), sp.Dummy("_z"))
-        # Rebuild with one shared dummy: FunctionClass calls above can create expressions.
         z = sp.Dummy("_z")
         derivative = sp.diff(function(z), z).subs(z, prefix)
         scale = analytic_powsimp(derivative * self.scale)
@@ -446,7 +590,10 @@ class Remainder:
         exact = analytic_powsimp(sp.diff(self.exact_expression, self.variable))
         if exact == 0:
             return Remainder.exact_zero(
-                self.variable, self.point, source="exact differentiated remainder"
+                self.variable,
+                self.point,
+                source="exact differentiated remainder",
+                direction=self.direction,
             )
         scale = (
             None
@@ -477,8 +624,16 @@ class Remainder:
                 self.point,
                 source="integration needs an exact represented error",
             )
-        exact = sp.integrate(self.exact_expression, (self.variable, lower, upper))
-        if isinstance(exact, sp.Integral):
+        from ._symbolic_policy import bounded_definite_integral
+
+        exact = bounded_definite_integral(
+            self.exact_expression,
+            self.variable,
+            lower,
+            upper,
+            assumptions=context.assumptions if context is not None else sp.S.true,
+        )
+        if exact is None:
             return Remainder.unknown(
                 self.variable, self.point, source="remainder integral was not evaluated"
             )
@@ -515,6 +670,14 @@ class Remainder:
                 new_point,
                 source="substitution does not approach the certified germ",
             )
+        if self.point not in (sp.oo, -sp.oo) and ctx.eventual_sign(
+            mapping - self.point
+        ) != (-1 if self.direction == "-" else 1):
+            return Remainder.unknown(
+                new_variable,
+                new_point,
+                source="substitution approaches from an uncertified side",
+            )
         exact = (
             None
             if self.exact_expression is None
@@ -522,7 +685,10 @@ class Remainder:
         )
         if self.is_exact:
             return Remainder.exact_zero(
-                new_variable, new_point, source="exact remainder substitution"
+                new_variable,
+                new_point,
+                source="exact remainder substitution",
+                direction=ctx.direction if ctx.point not in (sp.oo, -sp.oo) else None,
             )
         if self.kind is RemainderKind.UNKNOWN or self.scale is None:
             return Remainder.unknown(
@@ -538,6 +704,7 @@ class Remainder:
             self.scale.subs(self.variable, mapping),
             exact,
             self.provenance + (RemainderProvenance("germ-preserving substitution"),),
+            ctx.direction if ctx.point not in (sp.oo, -sp.oo) else None,
         )
 
 
@@ -549,6 +716,9 @@ class Truncation:
     remainder: Remainder
     terms_kept: int
     total_known_terms: int
+    error_bound: FiniteErrorBound | None = None
+    conditions: tuple[sp.Basic, ...] = ()
+    direction: str | None = None
 
     @property
     def statement(self) -> str:

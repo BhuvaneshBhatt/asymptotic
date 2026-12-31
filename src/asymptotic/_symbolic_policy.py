@@ -14,7 +14,7 @@ from dataclasses import dataclass
 import sympy as sp
 from funcprops import normalize_assumptions
 
-from ._polynomial_bounds import bounded_expansion_width
+from ._polynomial_bounds import bounded_degree, bounded_expansion_width
 from ._symbolic_errors import SYMBOLIC_ERRORS
 from ._symbolic_primitives import certification_primitive
 from .instrumentation import record_symbolic_event
@@ -103,6 +103,174 @@ def bounded_refine(expr, assumptions=sp.S.true, *, policy=DEFAULT_SYMBOLIC_POLIC
     return refined.xreplace({value: key for key, value in protected.items()})
 
 
+def polynomial_initial_term(polynomial, assumptions=sp.S.true):
+    """Return the lowest-order nonzero term, or decline if its order can change."""
+    nonzero = tuple(
+        clause.lhs - clause.rhs
+        for clause in sp.And.make_args(assumptions)
+        if isinstance(clause, sp.Unequality)
+    )
+    for (power,), coefficient in reversed(polynomial.terms()):
+        zero = coefficient.is_zero
+        if zero is None and nonzero and sp.count_ops(coefficient) <= 24:
+            # The polynomial expansion may spell a guarded denominator as
+            # a power or product of the same nonzero factors.
+            factors = sp.Mul.make_args(sp.factor(coefficient))
+            if all(
+                part.is_zero is False
+                or any(
+                    base in (fact, -fact)
+                    for fact in nonzero
+                    for base in (
+                        part.base if part.is_Pow and part.exp.is_Integer else part,
+                    )
+                )
+                for part in factors
+            ):
+                zero = False
+        if zero is None and assumptions is not sp.S.true:
+            zero = bounded_ask(sp.Q.zero(coefficient), assumptions)
+            if zero is None:
+                zero = bounded_assumption_entails(sp.Eq(coefficient, 0), assumptions)
+        if zero is False:
+            return power, coefficient
+        if zero is not True:
+            return None
+    return None
+
+
+def parameter_rational_limit(
+    expr,
+    variable,
+    point,
+    direction,
+    assumptions=sp.S.true,
+    *,
+    policy=DEFAULT_SYMBOLIC_POLICY,
+):
+    """Handle rational germs whose denominator order depends on fixed parameters.
+
+    Return ``None`` if this guard does not apply, or ``(value, obligation)``
+    where an absent value means the specialization or signed pole is unresolved.
+    Keep the original denominator until its first surviving term is known.
+    """
+    if not (expr.free_symbols - {variable} or point.free_symbols):
+        return None
+    if not _within(expr, policy.limit_ops) or not expr.is_rational_function(variable):
+        return None
+    if bounded_expansion_width(expr, policy.expansion_terms) > policy.expansion_terms:
+        return None
+    original_denominator = expr.as_numer_denom()[1]
+    if not (original_denominator.free_symbols - {variable} or point.free_symbols):
+        return None
+    if (
+        point not in (sp.oo, -sp.oo)
+        and original_denominator.subs(variable, point).is_zero is False
+    ):
+        return None
+    local = sp.Dummy("rational_distance", positive=True)
+    if point in (sp.oo, -sp.oo):
+        chart = (1 if point is sp.oo else -1) / local
+    else:
+        chart = point + (local if direction == "+" else -local)
+    try:
+        num, den = expr.xreplace({variable: chart}).as_numer_denom()
+        denominator = sp.Poly(den, local)
+        if denominator.is_zero:
+            return None, sp.S.false
+        (_,), generic = denominator.terms()[-1]
+        if not generic.free_symbols or generic.is_zero is False:
+            return None
+        required = sp.Ne(generic, 0)
+        initial = polynomial_initial_term(denominator, assumptions)
+        numerator = sp.Poly(num, local)
+        if initial is None:
+            if (
+                numerator.is_zero or numerator.terms()[-1][0][0] > denominator.degree()
+            ) and any(
+                coefficient.is_zero is False for coefficient in denominator.all_coeffs()
+            ):
+                return sp.S.Zero, required
+            return None, required
+        order, coefficient = initial
+        for (power,), value in reversed(numerator.terms()):
+            if power > order:
+                break
+            if power == order:
+                return sp.cancel(value / coefficient), required
+            term = polynomial_initial_term(sp.Poly(value, local), assumptions)
+            if term is None:
+                zero = bounded_assumption_entails(sp.Eq(value, 0), assumptions)
+                if zero is True:
+                    continue
+                return None, required
+            ratio = value / coefficient
+            for sign, predicate in ((1, sp.Q.positive), (-1, sp.Q.negative)):
+                if bounded_ask(predicate(ratio), assumptions) is True:
+                    return sign * sp.oo, required
+            return None, required
+        return sp.S.Zero, required
+    except SYMBOLIC_ERRORS:
+        return None
+
+
+def unresolved_parameter_pole(
+    expr,
+    variable,
+    point,
+    direction,
+    *,
+    assumptions=sp.S.true,
+    policy=DEFAULT_SYMBOLIC_POLICY,
+):
+    """Detect a fixed parameter that can move a nested reciprocal onto a pole."""
+    if not (expr.free_symbols - {variable} or point.free_symbols):
+        return None
+    finite = point not in (sp.oo, -sp.oo)
+    for inverse in sorted(expr.atoms(sp.Pow), key=sp.default_sort_key):
+        base, exponent = inverse.args
+        if (
+            finite
+            and not base.has(variable)
+            and base.free_symbols
+            and base.is_zero is None
+            and exponent.has(variable)
+            and exponent.subs(variable, point).is_zero is True
+        ):
+            condition = sp.Ne(base, 0)
+            if (
+                bounded_assumption_entails(condition, assumptions, policy=policy)
+                is not True
+            ):
+                return condition
+        if exponent.is_negative is not True or not base.has(variable):
+            continue
+        guarded = parameter_rational_limit(
+            inverse, variable, point, direction, assumptions=assumptions, policy=policy
+        )
+        if guarded is not None and guarded[0] is None:
+            return guarded[1]
+        if not finite or base.func not in (sp.acos, sp.sin, sp.cos, sp.sinh, sp.log):
+            continue
+        argument = base.args[0]
+        if bounded_degree(argument, (variable,), 6) is None:
+            continue
+        center = argument.subs(variable, point)
+        if not center.free_symbols:
+            continue
+        zero_test = center - 1 if base.func in (sp.acos, sp.log) else base.func(center)
+        if zero_test.is_zero is None:
+            condition = sp.Ne(zero_test, 0)
+            if base.func in (sp.acos, sp.log):
+                condition = sp.Ne(center, 1)
+            if (
+                bounded_assumption_entails(condition, assumptions, policy=policy)
+                is not True
+            ):
+                return condition
+    return None
+
+
 def bounded_limit(
     expr: sp.Expr,
     variable: sp.Symbol,
@@ -121,6 +289,23 @@ def bounded_limit(
 
     if direction not in ("+", "-", "+-"):
         raise ValueError("direction must be '+', '-' or '+-'")
+    from .limit_primitives import invalid_fixed_value, real_coordinate_excluded
+
+    expr, point = sp.sympify(expr), sp.sympify(point)
+    if real_coordinate_excluded(variable, point) or invalid_fixed_value(expr):
+        return None
+    if (
+        (variable.is_nonnegative is True and point.is_negative is True)
+        or (variable.is_nonpositive is True and point.is_positive is True)
+        or (
+            point == 0
+            and (
+                (direction == "-" and variable.is_nonnegative is True)
+                or (direction == "+" and variable.is_nonpositive is True)
+            )
+        )
+    ):
+        return None
     if direction == "+-" and point not in (sp.oo, -sp.oo):
         left = bounded_limit(
             expr,
@@ -140,12 +325,20 @@ def bounded_limit(
             policy=policy,
             allow_general=allow_general,
         )
-        return left if left == right else None
+        return left if left == right and not left.has(sp.AccumBounds) else None
 
     record_symbolic_event("limit_calls")
-    expr = sp.sympify(expr)
     if variable not in expr.free_symbols:
         return expr
+    guarded = parameter_rational_limit(expr, variable, point, direction, policy=policy)
+    if guarded is not None:
+        return guarded[0]
+
+    if expr.has(sp.log):
+        from ._series_germ import unresolved_logarithmic_fiber
+
+        if unresolved_logarithmic_fiber(expr, variable, point, sp.S.true, direction):
+            return None
 
     is_rational = False
     try:
@@ -220,8 +413,159 @@ def bounded_limit(
     if allow_general and expr.has(AppliedUndef):
         record_symbolic_event("undefined_limit_skips")
         return None
+    if (
+        allow_general
+        and unresolved_parameter_pole(expr, variable, point, direction, policy=policy)
+        is not None
+    ):
+        return None
 
     if allow_general and _within(expr, policy.limit_ops):
+        from .sympy_limit_contracts import (
+            affine_inverse_cosine_power,
+            cancel_exponential_waves,
+            denest_positive_powers,
+            oscillatory_power_envelope,
+            principal_cut_chart,
+            principal_power_envelope,
+            principal_power_nodes,
+            represented_numbers,
+            restore_inexact,
+        )
+
+        original = variable
+        expr, point, precision = represented_numbers(expr, point)
+        domain = (
+            sp.S.true
+            if point.is_real is not True or variable.is_extended_real is False
+            else variable < point
+            if direction == "-"
+            else variable > point
+        )
+        if expr.func is sp.exp and expr.has(sp.log):
+            from .log_tail_composition import exponential_over_log_zero
+
+            certificate = exponential_over_log_zero(
+                expr, variable, point, domain, sp.true
+            )
+            if certificate is not None:
+                return restore_inexact(certificate[1], precision)
+        if expr.has(sp.besselk, sp.harmonic, sp.LambertW, sp.polylog):
+            from .special_function_tail_corrections import (
+                matched_special_function_correction,
+            )
+
+            tail_domain = sp.true if point is sp.oo else domain
+            certificate = matched_special_function_correction(
+                expr, variable, point, tail_domain, sp.true
+            )
+            if certificate is not None:
+                return restore_inexact(certificate[1], precision)
+        if expr.has(sp.frac):
+            from .discontinuous_tail_germs import finite_fractional_part_chart
+
+            fractional = finite_fractional_part_chart(expr, variable, point, direction)
+            if fractional is not None:
+                model, radius = fractional
+                value = bounded_limit(model, radius, 0, policy=policy)
+                return None if value is None else restore_inexact(value, precision)
+        if expr.is_Pow and expr.base.func is sp.acos:
+            certificate = affine_inverse_cosine_power(
+                expr, variable, point, domain, sp.true
+            )
+            if certificate is not None:
+                return restore_inexact(certificate[1], precision)
+        if expr.has(sp.Piecewise):
+            from ._piecewise_germ import select_piecewise_germ
+
+            expr = select_piecewise_germ(
+                expr, variable, point, sp.true, direction=direction
+            )
+            if expr is None:
+                return None
+        if expr.has(sp.Integral):
+            from .integral_definition_germs import (
+                reduce_finite_elementary_integrals,
+                rescaled_integral_certificate,
+            )
+
+            reduction = rescaled_integral_certificate(
+                expr, variable, point, domain, sp.true
+            )
+            if reduction is not None:
+                return restore_inexact(reduction[1], precision)
+            expr = reduce_finite_elementary_integrals(expr, variable)
+        expr = cancel_exponential_waves(expr, variable)
+        expr = denest_positive_powers(expr, variable, point, domain)
+        if principal_power_nodes(expr, variable):
+            envelope = principal_power_envelope(expr, variable, point, domain, sp.true)
+            if envelope is None:
+                return None
+            return restore_inexact(envelope[1], precision)
+        if expr.is_Pow and expr.exp.has(sp.sin, sp.cos):
+            envelope = oscillatory_power_envelope(
+                expr, variable, point, domain, sp.true
+            )
+            if envelope is not None:
+                return restore_inexact(envelope[1], precision)
+        if point.is_finite is True and expr.has(sp.LambertW):
+            from .special_function_tail_corrections import (
+                lambert_branch_correction,
+                lambert_regular_correction,
+            )
+
+            for correction_for in (
+                lambert_branch_correction,
+                lambert_regular_correction,
+            ):
+                correction = correction_for(expr, variable, point, domain, sp.true)
+                if correction is not None:
+                    return restore_inexact(correction[1], precision)
+            for atom in expr.atoms(sp.LambertW):
+                if not atom.has(variable):
+                    continue
+                center = atom.args[0].subs(variable, point)
+                if center == -1 / sp.E or (
+                    center.is_finite is True
+                    and center.is_zero is False
+                    and expr.as_numer_denom()[1].subs(variable, point).is_zero is True
+                ):
+                    # The upstream Maclaurin hook cannot expand about a
+                    # nonzero center or resolve the quadratic branch seam.
+                    return None
+        cut_sensitive = any(
+            atom.has(variable)
+            for atom in expr.atoms(sp.arg, sp.acos, sp.asin, sp.acosh, sp.atanh)
+        )
+        if not cut_sensitive and point.is_real is True and point.is_finite is True:
+            for atom in expr.atoms(sp.atan, sp.asinh):
+                center = sp.I * atom.args[0].subs(variable, point)
+                if (
+                    atom.has(variable)
+                    and center.is_real is True
+                    and (sp.Abs(center) - 1).is_positive is True
+                ):
+                    cut_sensitive = True
+                    break
+        # SymPy's power heuristic recurses with the default right direction.
+        # A positive distance coordinate keeps the requested left germ in view.
+        left_power = (
+            direction == "-"
+            and point.is_finite is True
+            and any(atom.exp.has(variable) for atom in expr.atoms(sp.Pow))
+        )
+        if cut_sensitive or left_power:
+            chart = principal_cut_chart(expr, variable, point, direction)
+            if chart is None:
+                return None
+            expr, variable = chart
+            point, direction = sp.S.Zero, "+"
+        if any(
+            variable in atom.free_symbols for atom in expr.atoms(sp.Sum, sp.Integral)
+        ):
+            # Changing endpoints require a limit theorem for the whole sum
+            # or integral. Termwise substitution can lose the count or width.
+            return None
         record_symbolic_event("general_limit_calls")
         # Gruntz can incorrectly strip re(s)/im(s) from a constant parameter
         # during its real-tail transformations. Abstract these real constants
@@ -235,12 +579,113 @@ def bounded_limit(
         try:
             value = sp.limit(expr.xreplace(constants), variable, point, dir=direction)
             value = value.xreplace(inverse)
-        except (NotImplementedError, TypeError, ValueError, RecursionError):
+        except (
+            NotImplementedError,
+            TypeError,
+            ValueError,
+            RecursionError,
+            sp.PolynomialError,
+        ):
             return None
-        return None if isinstance(value, sp.Limit) else value
+        except AttributeError as error:
+            # SymPy's generic hypergeometric Taylor fallback can call a
+            # nonexistent _eval_nseries hook on the internal TupleArg.
+            if error.name == "_eval_nseries" and type(error.obj).__name__ == "TupleArg":
+                return None
+            raise
+        if value.has(sp.Limit, sp.nan) or {variable, original} & value.free_symbols:
+            return None
+        return restore_inexact(value, precision)
     if allow_general:
         record_symbolic_event("declined_by_budget")
     return None
+
+
+def real_rational_poles(
+    expr,
+    variable,
+    lower,
+    upper,
+    *,
+    assumptions=sp.S.true,
+    policy=DEFAULT_SYMBOLIC_POLICY,
+):
+    """Decide presence of a nonremovable finite pole on a real interval.
+
+    Return None if real root isolation or location is inconclusive. Nonrational
+    integrands and explicitly complex paths are outside this rational check.
+    """
+    expr, lower, upper = map(sp.sympify, (expr, lower, upper))
+    if (
+        not expr.is_rational_function(variable)
+        or lower.is_extended_real is False
+        or upper.is_extended_real is False
+        or expr.is_polynomial(variable)
+    ):
+        return False
+    if any(
+        bound.is_extended_real is not True
+        and bounded_ask(sp.Q.extended_real(bound), assumptions) is not True
+        for bound in (lower, upper)
+    ):
+        return None
+
+    def proved(relation):
+        return relation is sp.S.true or (
+            assumptions is not sp.S.true
+            and bounded_assumption_entails(relation, assumptions, policy=policy) is True
+        )
+
+    floats = expr.atoms(sp.Float) | lower.atoms(sp.Float) | upper.atoms(sp.Float)
+    exact_values = {value: sp.Rational(value) for value in floats}
+    expr, lower, upper = (
+        value.xreplace(exact_values) for value in (expr, lower, upper)
+    )
+    if bounded_expansion_width(expr, policy.expansion_terms) > policy.expansion_terms:
+        return None
+    try:
+        if any(
+            bounded_degree(part, (variable,), 32) is None
+            for part in expr.as_numer_denom()
+        ):
+            return None
+        denominator = sp.cancel(expr).as_numer_denom()[1]
+        polynomial = sp.Poly(denominator, variable)
+        if polynomial.is_zero:
+            return None
+        if polynomial.degree() == 0:
+            return False
+        left, right = sp.Min(lower, upper), sp.Max(lower, upper)
+        if (polynomial.domain.is_ZZ or polynomial.domain.is_QQ) and all(
+            bound.is_Rational or bound in (sp.oo, -sp.oo) for bound in (left, right)
+        ):
+            return polynomial.count_roots(left, right) != 0
+        coefficient, factors = polynomial.factor_list()
+        if coefficient.is_zero is not False and not proved(sp.Ne(coefficient, 0)):
+            return None
+        undecided = False
+        for factor, _ in factors:
+            if factor.degree() > policy.polynomial_degree or (
+                factor.LC().is_zero is not False and not proved(sp.Ne(factor.LC(), 0))
+            ):
+                undecided = True
+                continue
+            roots = sp.roots(factor)
+            undecided |= sum(roots.values()) != factor.degree()
+            for root in roots:
+                if root.is_real is False:
+                    continue
+                if root.is_extended_real is not True:
+                    undecided = True
+                    continue
+                if proved(root < left) or proved(root > right):
+                    continue
+                if proved(left <= root) and proved(root <= right):
+                    return True
+                undecided = True
+        return None if undecided else False
+    except SYMBOLIC_ERRORS:
+        return None
 
 
 def bounded_definite_integral(
@@ -249,6 +694,7 @@ def bounded_definite_integral(
     lower: sp.Expr,
     upper: sp.Expr,
     *,
+    assumptions: sp.Basic = sp.S.true,
     policy: SymbolicPolicy = DEFAULT_SYMBOLIC_POLICY,
 ) -> sp.Expr | None:
     """Evaluate a small exact definite integral within the symbolic budget.
@@ -262,12 +708,31 @@ def bounded_definite_integral(
     if not _within(expr, policy.integrate_ops):
         record_symbolic_event("declined_by_budget")
         return None
+    lower, upper = sp.sympify(lower), sp.sympify(upper)
+    if assumptions is not sp.true:
+        from ._series_germ import specialize_germ_parameters
+
+        packed, _, assumptions = specialize_germ_parameters(
+            sp.Tuple(expr, lower, upper), variable, sp.S.Zero, assumptions
+        )
+        expr, lower, upper = packed
+        if assumptions is sp.false or packed.has(sp.nan, sp.zoo):
+            return None
+    if lower == upper:
+        return sp.S.Zero
+    if (
+        real_rational_poles(
+            expr, variable, lower, upper, assumptions=assumptions, policy=policy
+        )
+        is not False
+    ):
+        return None
     record_symbolic_event("integrate_calls")
     try:
         value = sp.integrate(expr, (variable, lower, upper))
     except (NotImplementedError, TypeError, ValueError, RecursionError):
         return None
-    if isinstance(value, sp.Integral):
+    if value.has(sp.Integral, sp.nan, sp.zoo, sp.oo, -sp.oo):
         return None
     return bounded_simplify(value, policy=policy)
 

@@ -68,6 +68,52 @@ def inverse_pole_certificate(expr, variables, target, domain, assumptions):
     return None
 
 
+def absolute_reciprocal_endpoint(expr, variables, target, domain, assumptions):
+    """Compose a positive reciprocal pole with a principal inverse endpoint."""
+    if (
+        expr.func not in (sp.atan, sp.acos)
+        or domain is not sp.true
+        or assumptions is not sp.true
+        or expr.free_symbols - set(variables)
+        or sp.count_ops(expr) > 32
+    ):
+        return None
+    from ._continuous_germs import continuous_germ
+    from .fixed_ray_branch_germs import DirectionalInfinity
+    from .real_pole_germs import _attained_guards
+
+    argument = expr.args[0]
+    if argument.func is sp.Abs:
+        reciprocal = 1 / argument.args[0]
+    elif argument.is_Pow and argument.exp == -1 and argument.base.func is sp.Abs:
+        reciprocal = argument.base.args[0]
+    else:
+        return None
+    germ = continuous_germ(reciprocal, variables, target, domain, assumptions)
+    if germ is None or germ[1] != 0:
+        return None
+    if reciprocal.is_real is not True and not all(
+        part.is_real is True for part in reciprocal.as_numer_denom()
+    ):
+        return None
+    sequence = _attained_guards(sp.Tuple(expr, 1 / reciprocal), variables, target)
+    if sequence is None:
+        return None
+    value = sp.pi / 2 if expr.func is sp.atan else DirectionalInfinity(sp.I)
+    return (
+        LimitStatus.PROVED,
+        value,
+        LimitEvidence(
+            "absolute_reciprocal_endpoint",
+            "The real reciprocal tends to zero and the guarded sequence avoids its zeros. "
+            "The positive argument diverges. Atan tends to pi/2 and principal acos(R)=i*acosh(R) "
+            "has positive imaginary direction for R>1.",
+            sequence,
+            value,
+        ),
+    )
+
+
 def reciprocal_inverse_pole_certificate(expr, variables, target, domain, assumptions):
     """Transfer a uniformly signed real reciprocal pole through principal secant.
 

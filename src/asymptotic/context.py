@@ -34,6 +34,28 @@ def _rational_polynomial_zero(expression, variable):
     return polynomial.is_zero
 
 
+def _real_on_positive_germ(expression, radius):
+    if expression.is_extended_real is True:
+        return True
+    if expression.is_real is False:
+        return False
+    if expression.func in (sp.Add, sp.Mul, sp.exp, sp.sin, sp.cos, sp.atan):
+        return all(_real_on_positive_germ(part, radius) for part in expression.args)
+    if expression.is_Pow and expression.exp.is_integer is True:
+        return _real_on_positive_germ(expression.base, radius)
+    if expression.func is sp.log or expression.is_Pow:
+        base = expression.args[0]
+        if not _real_on_positive_germ(base, radius):
+            return False
+        if expression.is_Pow and not _real_on_positive_germ(expression.exp, radius):
+            return False
+        if base.is_positive is True:
+            return True
+        endpoint = bounded_limit(base, radius, sp.S.Zero, allow_general=True)
+        return endpoint is sp.oo or getattr(endpoint, "is_positive", None) is True
+    return False
+
+
 class AsymptoticGrowthComparison(Enum):
     """Relative growth of two expressions near an asymptotic point."""
 
@@ -156,20 +178,53 @@ class AsymptoticContext:
         return value
 
     def limit(self, expr: sp.Expr) -> sp.Expr:
-        expr = self.normalize(expr)
+        expr = sp.sympify(expr)
+        substitutions = {}
+        for condition in sp.And.make_args(self.assumptions):
+            if not isinstance(condition, sp.Equality):
+                continue
+            for symbol, value in (
+                (condition.lhs, condition.rhs),
+                (condition.rhs, condition.lhs),
+            ):
+                if (
+                    isinstance(symbol, sp.Symbol)
+                    and symbol != self.variable
+                    and value.is_number
+                ):
+                    substitutions[symbol] = value
+        if substitutions and self.assumptions.xreplace(substitutions) is sp.false:
+            return sp.Limit(expr, self.variable, self.point, dir=self.direction)
+        expr = self.normalize(expr.xreplace(substitutions))
+        point = self.point.xreplace(substitutions)
         if expr in self._limit_cache:
             return self._limit_cache[expr]
         value = bounded_limit(
             expr,
             self.variable,
-            self.point,
+            point,
             direction=self.direction,
             allow_general=True,
         )
         if value is None:
-            value = sp.Limit(expr, self.variable, self.point, dir=self.direction)
+            value = sp.Limit(expr, self.variable, point, dir=self.direction)
         self._limit_cache[expr] = value
         return value
+
+    def _nonzero_local_logarithmic_germ(self, expr):
+        if (
+            self.zero_oracle is not None
+            or self.assumptions is not sp.true
+            or self.point != 0
+            or self.direction != "+"
+            or self.variable.is_positive is not True
+            or self.variable.is_integer is True
+            or not expr.has(sp.log)
+        ):
+            return False
+        from .attained_ray_germs import nonzero_logarithmic_ray
+
+        return nonzero_logarithmic_ray(expr, self.variable)
 
     def is_zero(self, expr: sp.Expr) -> bool | None:
         """Return whether *expr* is identically zero.
@@ -187,7 +242,7 @@ class AsymptoticContext:
             return self._zero_cache[expr]
         if expr == 0 or expr.is_zero is True:
             result: bool | None = True
-        elif expr.is_zero is False:
+        elif expr.is_zero is False or self._nonzero_local_logarithmic_germ(expr):
             result = False
         elif (
             self.zero_oracle is None
@@ -257,6 +312,15 @@ class AsymptoticContext:
         elif self.is_zero(expr) is True:
             result = 0
         else:
+            if expr.is_real is not True:
+                local = sp.Dummy("sign_radius", positive=True)
+                if self.point in (sp.oo, -sp.oo):
+                    chart = (1 if self.point is sp.oo else -1) / local
+                else:
+                    chart = self.point + (local if self.direction == "+" else -local)
+                if not _real_on_positive_germ(expr.subs(self.variable, chart), local):
+                    self._sign_cache[expr] = None
+                    return None
             lim = self.limit(expr)
             if lim.is_positive is True or lim is sp.oo:
                 result = 1
@@ -274,15 +338,25 @@ class AsymptoticContext:
                 elif phase == -1:
                     result = -1
                 else:
-                    # A leading-term query often settles eventual sign when the
-                    # ordinary limit is zero or indeterminate.
-                    try:
-                        lead = expr.as_leading_term(self.variable)
-                        result = (
-                            1 if lead.is_positive else -1 if lead.is_negative else None
-                        )
-                    except SYMBOLIC_ERRORS:
-                        result = None
+                    # as_leading_term expands at zero. An unresolved limit at
+                    # infinity cannot use the sign of that unrelated germ.
+                    result = None
+                    if self.point not in (sp.oo, -sp.oo):
+                        try:
+                            h = sp.Dummy("germ_radius", positive=True)
+                            sign = -1 if self.direction == "-" else 1
+                            lead = expr.subs(
+                                self.variable, self.point + sign * h
+                            ).as_leading_term(h)
+                            result = (
+                                1
+                                if lead.is_positive
+                                else -1
+                                if lead.is_negative
+                                else None
+                            )
+                        except SYMBOLIC_ERRORS:
+                            pass
         self._sign_cache[expr] = result
         return result
 
@@ -315,6 +389,8 @@ class AsymptoticContext:
             pden = sp.Poly(den, x)
             if pnum.is_zero:
                 return 0
+            if any(c.is_real is not True for p in (pnum, pden) for c in p.coeffs()):
+                return None
 
             # Near 0, the first nonzero coefficient fixes the sign because the
             # local coordinate is positive by convention.

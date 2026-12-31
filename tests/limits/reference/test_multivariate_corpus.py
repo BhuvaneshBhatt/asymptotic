@@ -38,7 +38,8 @@ def test_reference_corpus_is_unique_and_complete():
 def test_reference_0001_records_original_unevaluated_limit_contract():
     case = _CASES[0]
     assert case["id"] == "multivariate_reference_0001"
-    assert case["expected_kind"] == "unevaluated"
+    assert case["original_contract"]["expected_kind"] == "unevaluated"
+    assert case["expected_kind"] == "dne"
     assert "expected" not in case
 
 

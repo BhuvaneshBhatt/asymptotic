@@ -111,3 +111,13 @@ def test_lambert_dispatch_accepts_native_integer_local_targets():
         reciprocal_lambert_germ_certificate(s.sin(x) / x, x, 0, s.true, s.true) is None
     )
     assert one_sided_limit(s.sin(x) / x, x, 0, direction="+") == 1
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_expint_exponential_chart_cut(sign):
+    x = s.Symbol("x", real=True)
+    exponential = s.exp(sign * x)
+    arg = s.atan(exponential) - s.pi / 2
+    expr = exponential * (s.expint(2, arg) - 1) - sign * x
+    value = limit(expr, x, sign * s.oo)
+    assert value == 1 - s.EulerGamma - s.I * s.pi

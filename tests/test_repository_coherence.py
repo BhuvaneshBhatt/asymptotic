@@ -130,8 +130,8 @@ def test_pyproject_prerelease_extras_and_pytest_config_are_valid():
     project = tomllib.loads(raw.decode("utf-8"))
     extras = project["project"]["optional-dependencies"]
 
-    assert {"test", "docs", "release"} <= extras.keys()
-    assert "ini_options" in project["tool"]["pytest"]
+    assert {"test", "lint", "release"} <= extras.keys()
+    assert "testpaths" in project["tool"]["pytest"]["ini_options"]
 
 
 def test_test_names_are_compact():

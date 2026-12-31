@@ -165,6 +165,8 @@ def _certified_real_analytic(expr, variables):
         base, exponent = expr.as_base_exp()
         if not _certified_real_analytic(base, variables) or not exponent.is_number:
             return False
+        if exponent.is_Integer and exponent >= 0:
+            return True
         base0 = sp.simplify(base.subs(dict.fromkeys(variables, 0)))
         if exponent.is_integer is True:
             return exponent.is_nonnegative is True or base0.is_zero is False
@@ -176,9 +178,9 @@ def _certified_real_analytic(expr, variables):
             return False
         if len(expr.args) != 1:
             return False
-        arg0 = sp.simplify(expr.args[0].subs(dict.fromkeys(variables, 0)))
         if expr.func in (sp.sin, sp.cos, sp.sinh, sp.cosh, sp.exp, sp.asinh):
             return True
+        arg0 = sp.simplify(expr.args[0].subs(dict.fromkeys(variables, 0)))
         if expr.func in (sp.atan, sp.tanh):
             return arg0.is_real is True and arg0.is_finite is True
         if expr.func is sp.tan:
@@ -189,9 +191,23 @@ def _certified_real_analytic(expr, variables):
 
 
 def _tensor_taylor_trunc(expr, variables, order):
+    """Truncate each variable at inclusive order, keeping the tensor remainder."""
+    from .analytic_cancellation_germs import analytic_jet
+
     out = sp.sympify(expr)
+    exact = not out.has(sp.Float)
     for variable in variables:
-        out = sp.series(out, variable, 0, order + 1).removeO()
+        if exact and out.is_polynomial(variable):
+            poly = sp.Poly(out, variable)
+            out = sp.Add(*(c * variable**k for (k,), c in poly.terms() if k <= order))
+            continue
+        jet = (
+            analytic_jet(out, variable, order, parameters=variables) if exact else None
+        )
+        if jet is None:
+            out = sp.series(out, variable, 0, order + 1).removeO()
+        else:
+            out = sp.Add(*(c * variable**k for k, c in enumerate(jet)))
     return sp.expand(out)
 
 
@@ -241,7 +257,58 @@ def _analytic_equivalence_at_order(expr, variables, target, *, order, _context=N
     if not (tn.is_polynomial(*u) and td.is_polynomial(*u)):
         return ParityCertificate("analytic_equivalence_rewrite", False)
 
-    model = _coercive_polynomial_model(td, u)
+    return _coercive_analytic_jet_ratio(tn, td, u, order)
+
+
+def uniform_analytic_quotient(expr, variables):
+    """Certify an ambient origin quotient with a small homogeneous Taylor jet.
+
+    Terms omitted from total degree N have at least weighted order
+    (N+1)*min(weights). The denominator model must be uniformly coercive
+    below that order. Unsupported Taylor heads or inconclusive bounds defer.
+    """
+    from .analytic_cancellation_germs import analytic_jet
+
+    numerator, denominator = sp.fraction(expr)
+    if (
+        denominator == 1
+        or numerator.is_polynomial(*variables)
+        and denominator.is_polynomial(*variables)
+        or not _certified_real_analytic(denominator, variables)
+        or not _certified_real_analytic(numerator, variables)
+    ):
+        return None
+    zero = dict.fromkeys(variables, sp.S.Zero)
+    if denominator.xreplace(zero) != 0:
+        return None
+
+    radius = sp.Dummy("jet_radius")
+    chart = {coordinate: radius * coordinate for coordinate in variables}
+    order = 6
+    denominator_jet = analytic_jet(
+        denominator.xreplace(chart), radius, order, parameters=variables
+    )
+    if denominator_jet is None:
+        return None
+    td = sp.Add(*denominator_jet)
+    model = _coercive_polynomial_model(td, variables)
+    if model is None or (order + 1) * min(model[0]) <= model[1]:
+        return None
+    numerator_jet = analytic_jet(
+        numerator.xreplace(chart), radius, order, parameters=variables
+    )
+    if numerator_jet is None:
+        return None
+    tn = sp.Add(*numerator_jet)
+    if not tn.is_polynomial(*variables):
+        return None
+    result = _coercive_analytic_jet_ratio(tn, td, variables, order, model=model)
+    return result if result.certified else None
+
+
+def _coercive_analytic_jet_ratio(tn, td, u, order, *, model=None):
+    if model is None:
+        model = _coercive_polynomial_model(td, u)
     if model is None:
         return ParityCertificate("analytic_equivalence_rewrite", False)
     weights, degree, sign, principal, provider = model
@@ -295,10 +362,15 @@ def _analytic_equivalence_at_order(expr, variables, target, *, order, _context=N
 
 
 def _polynomial_path_valuation(poly, variables, path, t):
+    poly = sp.sympify(poly)
+    chart = dict(zip(variables, path, strict=True))
+    # In an exact polynomial jet the coordinates occur only as monomial
+    # variables. Direct replacement avoids SymPy's simultaneous-substitution
+    # placeholders when replaying the same jet on a bank of paths.
     substituted = sp.expand(
-        sp.sympify(poly).subs(
-            dict(zip(variables, path, strict=True)), simultaneous=True
-        )
+        poly.subs(chart, simultaneous=True)
+        if poly.has(sp.Float)
+        else poly.xreplace(chart)
     )
     try:
         p = sp.Poly(substituted, t)
@@ -1301,14 +1373,9 @@ def analytic_leading_ratio_certificate(
         return ParityCertificate("analytic_leading_ratio", False)
     num, den = sp.fraction(f)
 
-    def trunc(g):
-        out = g
-        for x in u:
-            out = sp.series(out, x, 0, order + 1).removeO()
-        return sp.expand(out)
-
     try:
-        tn, td = trunc(num), trunc(den)
+        tn = _tensor_taylor_trunc(num, u, order)
+        td = _tensor_taylor_trunc(den, u, order)
     except (TypeError, ValueError, NotImplementedError, sp.PoleError):
         return ParityCertificate("analytic_leading_ratio", False)
     dn, hn = _leading_homogeneous(tn, u)

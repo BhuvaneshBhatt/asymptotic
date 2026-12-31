@@ -10,7 +10,7 @@ here.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import product
 from typing import Literal
@@ -19,9 +19,17 @@ import sympy as sp
 from funcprops import normalize_assumptions
 
 from ._power_simplify import analytic_powsimp
+from ._statistical_remainders import (
+    divide_expansions,
+    eventual_sign,
+    expansion_candidate,
+    logarithm_error,
+    statistical_truncation,
+    sum_error,
+)
 from ._symbolic_errors import SYMBOLIC_ERRORS
 from ._symbolic_policy import bounded_assumption_sign, bounded_simplify
-from .remainder import Remainder
+from .remainder import FiniteErrorBound, Remainder
 
 LaplaceStatus = Literal["CERTIFIED", "FORMAL", "UNKNOWN"]
 LaplacePointKind = Literal["interior", "boundary"]
@@ -65,7 +73,9 @@ def _as_box(
 def _point_in_box(point: Sequence[sp.Expr], box: Sequence[sp.Interval]) -> bool | None:
     unresolved = False
     for value, interval in zip(point, box):
-        contained = interval.contains(value)
+        # A boundary point affects Laplace asymptotics even when the
+        # endpoint itself is excluded from the measure integral.
+        contained = interval.closure.contains(value)
         if contained is sp.S.false:
             return False
         if contained is not sp.S.true:
@@ -120,7 +130,7 @@ def _complete_polynomial_stationary_points(
     if any(poly.total_degree() > 4 for poly in polys):
         return None
     try:
-        solutions = sp.solve_poly_system(gradient, *variables)
+        solutions = sp.solve_poly_system(gradient, *variables, strict=True)
     except (NotImplementedError, ValueError, sp.PolynomialError, ZeroDivisionError):
         return None
     if solutions is None:
@@ -166,6 +176,8 @@ def _separable_global_certificate(
         degree = poly.degree()
         lead = poly.LC()
         sign = bounded_assumption_sign(lead)
+        if degree <= 0 and (interval.start is -sp.oo or interval.end is sp.oo):
+            return False
         if interval.start is -sp.oo and interval.end is sp.oo:
             if degree % 2 or sign != 1:
                 return False
@@ -194,7 +206,11 @@ class MultivariateStationaryPoint:
     @property
     def nondegenerate_minimum(self) -> bool:
         """Whether the point is an interior nondegenerate local minimum."""
-        return self.kind == "interior" and self.hessian_pd is True
+        return (
+            self.kind == "interior"
+            and self.hessian_pd is True
+            and all(value.is_zero is True for value in self.gradient)
+        )
 
 
 @dataclass(frozen=True)
@@ -260,11 +276,36 @@ class MultivariateLaplaceResult:
     status: LaplaceStatus
     certificate: MultivariateLaplaceCertificate
     coefficients: tuple[sp.Expr, ...] = ()
+    conditions: tuple[sp.Basic, ...] = ()
+    point = sp.oo
+    direction = None
+
+    @property
+    def remainder(self) -> Remainder:
+        return self.certificate.remainder or Remainder.unknown(self.parameter, sp.oo)
 
     @property
     def certified(self) -> bool:
         """Whether the result has a globally certified Laplace geometry."""
         return self.status == "CERTIFIED" and self.certificate.certified
+
+    @property
+    def error_bound(self) -> FiniteErrorBound | None:
+        """Expose the zero error envelope of an exact Gaussian representation."""
+        if self.certified and self.remainder.is_exact:
+            return FiniteErrorBound(
+                self.parameter,
+                self.point,
+                sp.S.One,
+                sp.S.Zero,
+                sp.S.One,
+                conditions=self.conditions,
+            )
+        return None
+
+    def truncation(self, terms: int | None = None):
+        """Return a prefix with the remainder of the reported expansion."""
+        return statistical_truncation(self, terms)
 
 
 @dataclass(frozen=True)
@@ -276,10 +317,33 @@ class LaplaceRatioResult:
     denominator: MultivariateLaplaceResult
     parameter: sp.Symbol
     status: LaplaceStatus
+    remainder: Remainder | None = None
+    conditions: tuple[sp.Basic, ...] = ()
+
+    point = sp.oo
+    direction = None
+
+    @property
+    def error_bound(self) -> FiniteErrorBound | None:
+        """Return a finite-input bound when the ratio is represented exactly."""
+        if self.remainder is not None and self.remainder.is_exact and self.certified:
+            return FiniteErrorBound(
+                self.parameter,
+                self.point,
+                sp.S.Zero,
+                sp.S.One,
+                sp.S.One,
+                conditions=(*self.conditions, sp.Ne(self.denominator.expression, 0)),
+            )
+        return None
+
+    def truncation(self, terms: int | None = None):
+        """Return a shorter quotient with its own remainder."""
+        return statistical_truncation(self, terms)
 
     @property
     def certified(self) -> bool:
-        """Whether both component integrals are globally certified."""
+        """Whether the quotient error is certified."""
         return self.status == "CERTIFIED"
 
 
@@ -339,10 +403,19 @@ def _box_separable_candidates(
         derivative = sp.expand(sp.diff(phase, var))
         try:
             poly = sp.Poly(derivative, var)
+            if poly.is_zero:
+                return None
             roots = sp.roots(poly.as_expr(), var)
+            if sum(roots.values()) != poly.degree():
+                # RootOf can cover irreducible rational polynomials when
+                # radicals do not enumerate every stationary point.
+                roots = poly.real_roots()
         except (sp.PolynomialError, ValueError, NotImplementedError):
             return None
-        values = [root for root in roots if interval.contains(root) is sp.S.true]
+        memberships = [(root, interval.closure.contains(root)) for root in roots]
+        if any(inside not in (sp.true, sp.false) for _, inside in memberships):
+            return None
+        values = [root for root, inside in memberships if inside is sp.true]
         if interval.start is not -sp.oo:
             values.append(interval.start)
         if interval.end is not sp.oo:
@@ -430,7 +503,7 @@ def _local_boundary_expansion(
         correction = sp.expand((phase_local - phi0 - eps**2 * (linear + quad)) / eps**2)
         amp_local = amplitude.subs(local_subs).subs(parameter, eps**-2)
         product_series = sp.series(
-            amp_local * sp.exp(-correction), eps, 0, 2 * terms + 1
+            amp_local * sp.exp(-correction), eps, 0, 2 * terms
         ).removeO()
     except SYMBOLIC_ERRORS:
         return None
@@ -494,10 +567,10 @@ def stationary_point_geometry(
             tuple(sp.sympify(value) for value in point) for point in stationary_points
         )
     result: list[MultivariateStationaryPoint] = []
-    for point in discovered:
+    for point in dict.fromkeys(discovered):
         if len(point) != len(variables):
             raise ValueError("stationary point dimension does not match variables")
-        if _point_in_box(point, box) is False:
+        if _point_in_box(point, box) is not True:
             continue
         substitutions = dict(zip(variables, point))
         gradient = tuple(
@@ -646,6 +719,7 @@ def _local_interior_expansion(
 
 
 def _make_certificate(
+    amplitude: sp.Expr,
     phase: sp.Expr,
     variables: tuple[sp.Symbol, ...],
     box: tuple[sp.Interval, ...],
@@ -653,6 +727,7 @@ def _make_certificate(
     dominant: tuple[MultivariateStationaryPoint, ...],
     parameter: sp.Symbol,
     terms: int,
+    complete_geometry: bool,
 ) -> MultivariateLaplaceCertificate:
     real_problem = (
         parameter.is_positive is True
@@ -670,9 +745,25 @@ def _make_certificate(
         if real_problem
         else "positive-real parameter and real phase/domain variables were not certified"
     )
-    if local and (
-        _quadratic_global_certificate(phase, variables)
-        or _separable_global_certificate(phase, variables, box)
+    if (
+        local
+        and parameter not in amplitude.free_symbols
+        and amplitude.is_polynomial(*variables)
+        and (
+            (len(dominant) == 1 and _quadratic_global_certificate(phase, variables))
+            or (
+                complete_geometry
+                and _separable_global_certificate(phase, variables, box)
+                and all(
+                    item in dominant
+                    or bounded_assumption_sign(
+                        item.phase_value - dominant[0].phase_value
+                    )
+                    == 1
+                    for item in points
+                )
+            )
+        )
     ):
         # For the supported globally certified classes exact stationary-point
         # enumeration plus strict convexity/coercivity proves dominance.
@@ -681,8 +772,12 @@ def _make_certificate(
     remainder = None
     if global_ok:
         minimum = dominant[0].phase_value
+        measure_power = min(
+            sp.Rational(len(variables) + len(item.active_boundaries), 2)
+            for item in dominant
+        )
         remainder = Remainder.big_o(
-            sp.exp(-parameter * minimum) * parameter ** (-terms),
+            sp.exp(-parameter * minimum) * parameter ** (-terms - measure_power),
             parameter,
             sp.oo,
             source="multivariate Laplace theorem on certified coercive geometry",
@@ -724,20 +819,74 @@ def multivariate_laplace_integral(
     phase = sp.refine(sp.sympify(phase), assumptions)
     if not isinstance(parameter, sp.Symbol):
         raise TypeError("parameter must be a SymPy Symbol")
+    if (
+        assumptions is sp.false
+        or parameter.is_nonpositive
+        or parameter.is_real is False
+    ):
+        raise ValueError("the Laplace parameter must admit a positive real limit")
     if terms < 1 or terms > 4:
         raise ValueError("terms must be between 1 and 4")
     variables = _as_variables(variables)
+    if parameter in variables:
+        raise ValueError("the Laplace parameter cannot be an integration variable")
     box = _as_box(domain, len(variables))
-    points = stationary_point_geometry(
+    complete_geometry = False
+    if stationary_points is not None and _separable_global_certificate(
+        phase, variables, box
+    ):
+        enumerated = _box_separable_candidates(phase, variables, box)
+        if enumerated is not None:
+            stationary_points = tuple(enumerated) + tuple(
+                tuple(point) for point in stationary_points
+            )
+            complete_geometry = True
+    elif stationary_points is None and _separable_global_certificate(
+        phase, variables, box
+    ):
+        enumerated = _box_separable_candidates(phase, variables, box)
+        if enumerated is not None:
+            stationary_points = enumerated
+            complete_geometry = True
+    if phase.has(parameter) or any(interval.has(parameter) for interval in box):
+        # Pointwise coercivity cannot prove a uniform expansion for moving
+        # minima, vanishing curvatures, or a boundary on the saddle scale.
+        points = ()
+    else:
+        try:
+            points = stationary_point_geometry(
+                phase,
+                variables,
+                domain=box,
+                stationary_points=stationary_points,
+                assumptions=assumptions,
+            )
+        except NotImplementedError:
+            points = ()
+    dominant = _dominant_laplace_points(points, variables, box)
+    if (
+        complete_geometry
+        and dominant
+        and any(
+            item not in dominant
+            and bounded_assumption_sign(item.phase_value - dominant[0].phase_value)
+            in (-1, 0)
+            for item in points
+        )
+    ):
+        # A degenerate candidate at or below the selected saddles needs its
+        # own scaling before any leading expansion can be returned.
+        dominant = ()
+    certificate = _make_certificate(
+        amplitude,
         phase,
         variables,
-        domain=box,
-        stationary_points=stationary_points,
-        assumptions=assumptions,
-    )
-    dominant = _dominant_laplace_points(points, variables, box)
-    certificate = _make_certificate(
-        phase, variables, box, points, dominant, parameter, terms
+        box,
+        points,
+        dominant,
+        parameter,
+        terms,
+        complete_geometry,
     )
     if not dominant:
         return MultivariateLaplaceResult(
@@ -773,6 +922,19 @@ def multivariate_laplace_integral(
         expression, coefficients = expanded
         pieces.append(expression)
         all_coeffs.extend(coefficients)
+    if (
+        certificate.certified
+        and len(dominant) == 1
+        and _quadratic_global_certificate(phase, variables)
+        and all(interval == sp.S.Reals for interval in box)
+        and sp.Poly(amplitude, *variables).total_degree() <= 2 * terms - 1
+    ):
+        certificate = replace(
+            certificate,
+            remainder=Remainder.exact_zero(
+                parameter, sp.oo, source="complete polynomial Gaussian moment expansion"
+            ),
+        )
     status: LaplaceStatus = "CERTIFIED" if certificate.certified else "FORMAL"
     if len(dominant) > 1:
         method = "multivariate-laplace-co-dominant"
@@ -789,6 +951,7 @@ def multivariate_laplace_integral(
         status,
         certificate,
         tuple(all_coeffs),
+        () if assumptions is sp.true else (assumptions,),
     )
 
 
@@ -816,30 +979,32 @@ def log_laplace_asymptotic(
     )
     if result.status == "UNKNOWN":
         return result
-    try:
-        inverse = sp.Dummy("_inv_n", positive=True)
-        expression = (
-            sp.series(
-                sp.log(result.expression.subs(parameter, 1 / inverse)),
-                inverse,
-                0,
-                terms,
-            )
-            .removeO()
-            .subs(inverse, 1 / parameter)
+    assumptions = normalize_assumptions(assumptions)
+    if eventual_sign(result.expression, parameter, sp.oo, assumptions) != 1:
+        return replace(
+            result,
+            expression=sp.nan,
+            method="log-" + result.method,
+            status="UNKNOWN",
+            certificate=replace(result.certificate, remainder=None),
+            coefficients=(),
         )
-        expression = sp.expand_log(expression, force=False)
-    except SYMBOLIC_ERRORS:
-        expression = sp.log(result.expression)
-    return MultivariateLaplaceResult(
-        analytic_powsimp(expression),
-        result.parameter,
-        result.variables,
-        result.points,
-        "log-" + result.method,
-        result.status,
-        result.certificate,
-        result.coefficients,
+    error = logarithm_error(
+        result.expression, result.remainder, assumptions, positive=True
+    )
+    nominal = sp.expand_log(sp.log(result.expression), force=False)
+    expression, omitted = expansion_candidate(
+        nominal, parameter, sp.oo, terms, assumptions
+    )
+    remainder = sum_error(error, omitted)
+    return replace(
+        result,
+        expression=expression,
+        method="log-" + result.method,
+        status="CERTIFIED" if remainder.is_certified else "FORMAL",
+        certificate=replace(result.certificate, remainder=remainder),
+        coefficients=(),
+        conditions=tuple(dict.fromkeys((*result.conditions, result.expression > 0))),
     )
 
 
@@ -876,20 +1041,40 @@ def laplace_ratio_asymptotic(
         stationary_points=stationary_points,
         assumptions=assumptions,
     )
-    if "UNKNOWN" in (numerator.status, denominator.status):
+    assumptions = normalize_assumptions(assumptions)
+    conditions = () if assumptions is sp.true else (assumptions,)
+    if (
+        "UNKNOWN" in (numerator.status, denominator.status)
+        or denominator.expression == 0
+    ):
         return LaplaceRatioResult(
-            sp.S.NaN, numerator, denominator, parameter, "UNKNOWN"
+            sp.nan,
+            numerator,
+            denominator,
+            parameter,
+            "UNKNOWN",
+            Remainder.unknown(parameter, sp.oo),
+            conditions,
         )
-    quotient = bounded_simplify(numerator.expression / denominator.expression)
-    try:
-        quotient = sp.series(quotient, parameter, sp.oo, terms).removeO()
-    except SYMBOLIC_ERRORS:
-        pass
-    status: LaplaceStatus = (
-        "CERTIFIED" if numerator.certified and denominator.certified else "FORMAL"
+    nominal, error = divide_expansions(
+        numerator.expression,
+        denominator.expression,
+        numerator.remainder,
+        denominator.remainder,
+        assumptions,
     )
+    quotient, omitted = expansion_candidate(
+        nominal, parameter, sp.oo, terms, assumptions
+    )
+    remainder = sum_error(error, omitted)
     return LaplaceRatioResult(
-        analytic_powsimp(quotient), numerator, denominator, parameter, status
+        quotient,
+        numerator,
+        denominator,
+        parameter,
+        "CERTIFIED" if remainder.is_certified else "FORMAL",
+        remainder,
+        conditions,
     )
 
 
@@ -928,6 +1113,13 @@ def local_gaussian_form(
     if len(normalization.points) != 1:
         raise ValueError("local Gaussian form requires one dominant stationary point")
     point = normalization.points[0]
+    if (
+        normalization.status == "UNKNOWN"
+        or normalization.method != "multivariate-laplace-interior"
+    ):
+        raise ValueError("local Gaussian form requires an interior stationary point")
+    if eventual_sign(normalization.expression, parameter, sp.oo, assumptions) != 1:
+        raise ValueError("local Gaussian form requires positive normalizing mass")
     substitutions = dict(zip(variables, point))
     hessian = (
         _hessian(sp.sympify(phase), variables)
@@ -939,7 +1131,7 @@ def local_gaussian_form(
     covariance = hessian.inv().applyfunc(
         lambda value: bounded_simplify(value / parameter)
     )
-    z = tuple(sp.Symbol(f"z_{index}", real=True) for index in range(len(variables)))
+    z = tuple(sp.Dummy(f"z_{index}", real=True) for index in range(len(variables)))
     local_subs = {
         var: value + zi / sp.sqrt(parameter)
         for var, value, zi in zip(variables, point, z)

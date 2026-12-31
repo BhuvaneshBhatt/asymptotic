@@ -59,13 +59,13 @@ def _strict_real_sign(value: sp.Expr) -> int | None:
 
 
 def _sector_cos_sign(
-    sector: ComplexSector, harmonic: int, phase: sp.Expr
+    sector: ComplexSector, harmonic: int, phase: sp.Expr, *, uniform=False
 ) -> int | None:
     """Certify a constant sign for cos(harmonic*theta + phase) on a sector.
 
-    The proof is elementary: after mapping the sector center into a
-    cosine lobe, the whole open angular interval must lie strictly inside that
-    lobe.  Touching a zero ray is not certified.
+    The open sector may have a zero ray as an endpoint. For a uniform
+    positive lower bound on the magnitude, both angular endpoints must stay
+    inside the lobe.
     """
     if not phase.is_real:
         return None
@@ -78,11 +78,15 @@ def _sector_cos_sign(
         return None
     reduced = sp.arg(sp.exp(sp.I * center))
     margin_positive = sp.simplify(sp.pi / 2 - sp.Abs(reduced) - half_width)
-    if margin_positive.is_nonnegative is True:
+    if (
+        margin_positive.is_positive if uniform else margin_positive.is_nonnegative
+    ) is True:
         return 1
     distance_to_pi = sp.Abs(sp.arg(sp.exp(sp.I * (reduced - sp.pi))))
     margin_negative = sp.simplify(sp.pi / 2 - distance_to_pi - half_width)
-    if margin_negative.is_nonnegative is True:
+    if (
+        margin_negative.is_positive if uniform else margin_negative.is_nonnegative
+    ) is True:
         return -1
     return None
 
@@ -101,7 +105,7 @@ def _inverse_power_phase(expr: sp.Expr, variable: sp.Symbol):
 
 
 def _real_part_sign_on_sector(
-    expr: sp.Expr, variable: sp.Symbol, sector: ComplexSector
+    expr: sp.Expr, variable: sp.Symbol, sector: ComplexSector, *, uniform=False
 ):
     """Certify the sign of Re(expr) as z->0 inside a sector for c/z**n."""
     data = _inverse_power_phase(expr, variable)
@@ -112,14 +116,13 @@ def _real_part_sign_on_sector(
         coefficient_sign = _strict_real_sign(coefficient)
         if coefficient_sign is None:
             return None
-        angular_sign = _sector_cos_sign(sector, n, sp.S.Zero)
+        angular_sign = _sector_cos_sign(sector, n, sp.S.Zero, uniform=uniform)
         return None if angular_sign is None else coefficient_sign * angular_sign
     magnitude = sp.Abs(coefficient)
     if magnitude.is_positive is not True:
         return None
     phase = sp.arg(coefficient)
-    angular_sign = _sector_cos_sign(sector, n, -phase)
-    return angular_sign
+    return _sector_cos_sign(sector, n, -phase, uniform=uniform)
 
 
 def compare_sectorial_exponentials(
@@ -129,7 +132,7 @@ def compare_sectorial_exponentials(
     *,
     sector: ComplexSector,
 ) -> SectorialScaleComparison:
-    """Compare ``exp(phi)`` and ``exp(psi)`` uniformly on an open sector.
+    """Compare the magnitudes of two exponential scales on an open sector.
 
     The sectorial transseries engine certifies inverse-power exponential phases.  Other finite-height
     LE expressions decline rather than extrapolating a ray calculation.
@@ -190,11 +193,38 @@ def compare_sectorial_exponentials(
     )
 
 
-def _branch_safe(sector: ComplexSector, branch: ComplexBranchMetadata) -> bool:
-    for ray in branch.branch_cuts:
-        if sector.contains_angle(ray) is not False:
+def _branch_safe(sector, branch, expression, variable):
+    rays = list(branch.branch_cuts)
+    for node in sp.preorder_traversal(expression):
+        if node.func is sp.log:
+            argument = node.args[0]
+        elif node.is_Pow and node.exp.is_integer is not True:
+            argument = node.base
+        else:
+            continue
+        if not argument.has(variable):
+            continue
+        # The representation uses principal log (possibly shifted by a sheet
+        # constant). A scaled monomial pulls back its negative-real cut.
+        coefficient, exponent = argument.as_coeff_exponent(variable)
+        if exponent == 0 and argument.is_polynomial(variable):
+            center = argument.subs(variable, 0)
+            if center.is_finite is True and (
+                center.is_positive is True or center.is_real is False
+            ):
+                continue
+        if (
+            coefficient.has(variable)
+            or coefficient.is_zero is not False
+            or exponent.is_Integer is not True
+            or not 0 < abs(exponent) <= 32
+        ):
             return False
-    return True
+        phase = sp.arg(coefficient)
+        rays.extend(
+            (sp.pi - phase + 2 * k * sp.pi) / exponent for k in range(abs(exponent))
+        )
+    return all(sector.contains_angle(ray) is False for ray in rays)
 
 
 def _branched_log(variable: sp.Symbol, branch: ComplexBranchMetadata) -> sp.Expr:
@@ -214,7 +244,7 @@ def branch_aware_rewrite(
     powers are represented through the selected logarithm branch.
     """
     expr = sp.sympify(expr)
-    if not _branch_safe(sector, branch):
+    if not _branch_safe(sector, branch, expr, variable):
         obligation = ProofObligation(
             ObligationKind.COMPLEX_BRANCH,
             "requested sector intersects or cannot exclude a selected branch cut",

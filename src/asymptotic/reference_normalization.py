@@ -36,6 +36,26 @@ class Series(sp.Function):
     nargs = 2
 
 
+def _series_data(variable, point, coefficients, start, stop, step):
+    if (
+        isinstance(variable, sp.Symbol)
+        and isinstance(coefficients, (tuple, sp.Tuple))
+        and all(item.is_Integer for item in map(sp.sympify, (start, stop, step)))
+        and step > 0
+        and 0 <= stop - start <= 128
+        and len(coefficients) <= stop - start
+    ):
+        local = variable - point
+        return sp.Add(
+            *(
+                value * local ** sp.Rational(start + i, step)
+                for i, value in enumerate(coefficients)
+            ),
+            sp.Order(local ** sp.Rational(stop, step), (variable, point)),
+        )
+    return sp.Function("SeriesData")(variable, point, coefficients, start, stop, step)
+
+
 class RegularizedHypergeometric0F1(sp.Function):
     """Entire-parameter 0F1/gamma; never substitute a spurious 0*infinity."""
 
@@ -51,12 +71,47 @@ class RegularizedHypergeometric0F1(sp.Function):
             return sp.hyper((), (b,), z) / sp.gamma(b)
 
 
+class RegularizedHypergeometric2F1(sp.Function):
+    """Principal Gauss hypergeometric function divided by Gamma(c)."""
+
+    nargs = 4
+
+    @classmethod
+    def eval(cls, a, b, c, z):
+        if a == b == 1 and c.is_Integer and -128 <= c <= 1 and z.is_nonpositive:
+            if c == 1:
+                return 1 / (1 - z)
+            # The first -c+1 terms vanish through reciprocal Gamma zeros.
+            # Shifting the remaining series leaves a binomial generating function.
+            m = 1 - c
+            return sp.factorial(m) * z**m / (1 - z) ** (m + 1)
+
+
 def scalar_reference_equal(
     actual, expected, comparison_codomain="exact", *, assumptions=sp.S.true
 ):
     """Compare proved values in an explicit codomain, retaining raw direction."""
     if comparison_codomain not in ("exact", "extended_complex"):
         raise ValueError("unsupported reference comparison codomain")
+    containers = (tuple, list, sp.Tuple)
+    if isinstance(actual, containers) or isinstance(expected, containers):
+        return (
+            isinstance(actual, containers)
+            and isinstance(expected, containers)
+            and len(actual) == len(expected)
+            and all(
+                scalar_reference_equal(
+                    a, b, comparison_codomain, assumptions=assumptions
+                )
+                for a, b in zip(actual, expected, strict=True)
+            )
+        )
+    actual, expected = map(sp.sympify, (actual, expected))
+    if actual == expected or (
+        getattr(actual, "is_zero", None) is True
+        and getattr(expected, "is_zero", None) is True
+    ):
+        return True
     from .branch_constant_normalization import normalize_unit_roots
 
     def branch_constants(value):
@@ -294,6 +349,7 @@ def scalar_reference_namespace():
         Beta=sp.beta,
         Integrate=sp.Integral,
         CubeRoot=lambda z: RealRoot(z, 3),
+        SeriesData=_series_data,
         Reals=sp.S.Reals,
         Integers=sp.S.Integers,
     )

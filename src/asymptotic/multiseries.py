@@ -10,6 +10,7 @@ from funcprops import normalize_assumptions
 
 from ._ordering import exponent_sort_key as _exp_key
 from ._power_simplify import analytic_powsimp
+from ._series_germ import prepare_series_germ
 from ._symbolic_errors import SYMBOLIC_ERRORS
 from .context import AsymptoticContext, AsymptoticGrowthComparison, context_for
 from .obligations import (
@@ -35,6 +36,23 @@ class MultiseriesTerm:
 
     def as_expr(self, scale_element: sp.Expr) -> sp.Expr:
         return self.coefficient * scale_element**self.exponent
+
+
+@dataclass(frozen=True)
+class UnresolvedMultiseries:
+    """A term-count request whose expansion germ could not be established."""
+
+    expr: sp.Expr
+    variable: sp.Symbol
+    point: sp.Expr
+    status = "unknown"
+    reason: str
+
+    def truncate(self, *args, **kwargs):
+        """Decline to return a prefix when no eventual branch was established."""
+        raise NotImplementedError(self.reason)
+
+    truncation = truncate
 
 
 def _combine_terms(
@@ -766,7 +784,7 @@ def multiseries(
     allow_series_fallback: bool = True,
     assumptions: sp.Expr = sp.S.true,
     context: AsymptoticContext | None = None,
-) -> Multiseries | OrderedMultiseries:
+) -> Multiseries | OrderedMultiseries | UnresolvedMultiseries:
     """Create a lazy multiseries or request an inclusive algebraic ``order``.
 
     ``terms`` retains its historical count-based behavior. ``order=0`` instead
@@ -774,9 +792,11 @@ def multiseries(
     zero (including divergent negative powers), with a formal completeness
     indicator. The order-targeted method performs one bounded local SymPy
     expansion; it does not run term-count doubling.
+    A Piecewise expansion requires proof of the first eventual branch.
     """
     assumptions = normalize_assumptions(assumptions)
-    expr = sp.refine(sp.sympify(expr), assumptions)
+    expr = sp.sympify(expr)
+    point = sp.sympify(point)
     if order is not None:
         if terms != 6:
             raise ValueError(
@@ -790,19 +810,35 @@ def multiseries(
             raise ValueError(
                 "order-targeted expansion requires allow_series_fallback=True"
             )
-        return expand_to_order(expr, variable, point=point, order=order)
+        return expand_to_order(
+            expr, variable, point=point, order=order, assumptions=assumptions
+        )
+    active_point = scale.point if isinstance(scale, Scale) else point
+    branch, expansion_point, conditions, reason = prepare_series_germ(
+        expr, variable, active_point, assumptions
+    )
+    if reason is not None:
+        return UnresolvedMultiseries(expr, variable, active_point, reason)
+    expr = branch
     discovery: ScaleDiscovery | None = None
     knowledge: AsymptoticKnowledge | None = None
     if scale is None:
         knowledge = AsymptoticKnowledge()
         discovery = ScaleDiscovery(
-            expr, variable, point, context=context, knowledge=knowledge
+            expr, variable, expansion_point, context=context, knowledge=knowledge
         )
         scale_obj = discovery.discover()
     elif isinstance(scale, Scale):
+        if scale.point != expansion_point:
+            return UnresolvedMultiseries(
+                expr,
+                variable,
+                active_point,
+                "the supplied scale has a different expansion point",
+            )
         scale_obj = scale
     else:
-        scale_obj = Scale.from_exprs(variable, tuple(scale), point)
+        scale_obj = Scale.from_exprs(variable, tuple(scale), expansion_point)
     result = Multiseries(
         expr,
         scale_obj,
@@ -810,6 +846,7 @@ def multiseries(
         knowledge=knowledge,
         allow_series_fallback=allow_series_fallback,
     )
+    result.conditions = conditions
     if discovery is not None:
         result.obligation_history.extend(discovery.obligation_history)
         result.scale_discovery = discovery

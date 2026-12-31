@@ -44,6 +44,17 @@ DirectionalInfinity(d)
 
 Infinite modulus with a certified nonzero normalized complex direction.
 
+## `EvaluationBudget`
+
+```python
+EvaluationBudget(max_steps: int | None = None, timeout: float | None = None) -> None
+```
+
+Limit instrumented work and elapsed seconds within one call.
+
+An elapsed deadline is checked at stage boundaries and symbolic
+checkpoints. A backend operation already in progress can overrun it.
+
 ## `Evidence`
 
 ```python
@@ -93,10 +104,13 @@ Result of a univariate asymptotic optimization problem.
 ## `ProductResult`
 
 ```python
-ProductResult(expression: 'sp.Expr', method: 'str', certified: 'bool', logarithmic_sum: 'SumResult | None' = None) -> None
+ProductResult(expression: 'sp.Expr', method: 'str', certified: 'bool', logarithmic_sum: 'SumResult | None' = None, relative_remainder: 'Remainder | None' = None, conditions: 'tuple[sp.Basic, ...]' = ()) -> None
 ```
 
 Asymptotic description of a parameter-dependent discrete product.
+
+A certified relative remainder describes the product divided by
+`expression` minus one.
 
 ## `PublicResult`
 
@@ -109,7 +123,7 @@ Protocol for results that provide their own user-facing explanation.
 ## `RSolveResult`
 
 ```python
-RSolveResult(expression: 'sp.Expr', sequence: 'sp.Expr', index: 'sp.Symbol', point: 'sp.Expr', status: 'str', method: 'str', series: 'TransseriesExpansion | None' = None, limitation: 'str | None' = None, branches: 'tuple[DiscreteAsymptoticBranch, ...]' = (), particular_expression: 'sp.Expr | None' = None, particular_residual: 'sp.Expr | None' = None) -> None
+RSolveResult(expression: 'sp.Expr', sequence: 'sp.Expr', index: 'sp.Symbol', point: 'sp.Expr', status: 'str', method: 'str', series: 'TransseriesExpansion | None' = None, limitation: 'str | None' = None, branches: 'tuple[DiscreteAsymptoticBranch, ...]' = (), particular_expression: 'sp.Expr | None' = None, particular_residual: 'sp.Expr | None' = None, exact_solution: 'sp.Expr | None' = None, conditions: 'tuple[sp.Basic, ...]' = ()) -> None
 ```
 
 Result of asymptotically solving a scalar recurrence.
@@ -121,7 +135,7 @@ and factorial-scale Birkhoff–Trjitzinsky lifting.
 ## `Remainder`
 
 ```python
-Remainder(variable: 'sp.Symbol', point: 'sp.Expr', kind: 'RemainderKind', scale: 'sp.Expr | None' = None, exact_expression: 'sp.Expr | None' = None, provenance: 'tuple[RemainderProvenance, ...]' = ()) -> None
+Remainder(variable: 'sp.Symbol', point: 'sp.Expr', kind: 'RemainderKind', scale: 'sp.Expr | None' = None, exact_expression: 'sp.Expr | None' = None, provenance: 'tuple[RemainderProvenance, ...]' = (), direction: 'str | None' = None) -> None
 ```
 
 Certified or explicitly unknown remainder attached to a finite prefix.
@@ -173,7 +187,7 @@ Odd period-one wave, with zero values at its jumps.
 ## `StatisticalResult`
 
 ```python
-StatisticalResult(expression: 'sp.Expr', parameter: 'sp.Symbol', point: 'sp.Expr', method: 'str', status: 'StatisticalStatus', series: 'TransseriesExpansion | None' = None, reduction: 'sp.Expr | None' = None, integration_variable: 'sp.Symbol | None' = None, domain: 'sp.Set | None' = None, transformation: 'tuple[sp.Symbol, sp.Expr] | None' = None, conditions: 'tuple[sp.Expr, ...]' = (), remainder: 'Remainder | None' = None, certificate: 'object | None' = None, normalization: 'object | None' = None) -> None
+StatisticalResult(expression: 'sp.Expr', parameter: 'sp.Symbol', point: 'sp.Expr', method: 'str', status: 'StatisticalStatus', series: 'TransseriesExpansion | None' = None, reduction: 'sp.Expr | None' = None, integration_variable: 'sp.Symbol | None' = None, domain: 'sp.Set | None' = None, transformation: 'tuple[sp.Symbol, sp.Expr] | None' = None, conditions: 'tuple[sp.Expr, ...]' = (), remainder: 'Remainder | None' = None, certificate: 'object | None' = None, normalization: 'object | None' = None, sources: 'tuple[StatisticalResult, ...]' = (), direction: 'str | None' = None, error_bound: 'FiniteErrorBound | None' = None, _chart: 'StatisticalLimit | None' = None, _chart_series: 'TransseriesExpansion | None' = None) -> None
 ```
 
 Result of an asymptotic probability or expectation computation.
@@ -186,7 +200,7 @@ problem, while ``transformation`` records a moving-domain substitution.
 ## `SumResult`
 
 ```python
-SumResult(expression: 'sp.Expr', variable: 'sp.Symbol | tuple[sp.Symbol, ...]', lower: 'sp.Expr | tuple[sp.Expr, ...]', upper: 'sp.Expr | tuple[sp.Expr, ...]', parameter: 'sp.Symbol', point: 'sp.Expr', method: 'str', status: 'SumStatus', series: 'TransseriesExpansion | None' = None, remainder: 'Remainder | None' = None, reduction: 'sp.Sum | None' = None, transformation: 'tuple[sp.Symbol, sp.Expr] | None' = None, certificate: 'object | None' = None) -> None
+SumResult(expression: 'sp.Expr', variable: 'sp.Symbol | tuple[sp.Symbol, ...]', lower: 'sp.Expr | tuple[sp.Expr, ...]', upper: 'sp.Expr | tuple[sp.Expr, ...]', parameter: 'sp.Symbol', point: 'sp.Expr', method: 'str', status: 'SumStatus', series: 'TransseriesExpansion | None' = None, remainder: 'Remainder | None' = None, reduction: 'sp.Sum | None' = None, transformation: 'tuple[sp.Symbol, sp.Expr] | None' = None, certificate: 'object | None' = None, conditions: 'tuple[sp.Basic, ...]' = ()) -> None
 ```
 
 Finite asymptotic description of a parameter-dependent discrete sum.
@@ -206,7 +220,7 @@ construction.
 ## `Truncation`
 
 ```python
-Truncation(prefix: 'sp.Expr', remainder: 'Remainder', terms_kept: 'int', total_known_terms: 'int') -> None
+Truncation(prefix: 'sp.Expr', remainder: 'Remainder', terms_kept: 'int', total_known_terms: 'int', error_bound: 'FiniteErrorBound | None' = None, conditions: 'tuple[sp.Basic, ...]' = (), direction: 'str | None' = None) -> None
 ```
 
 A finite prefix together with its explicit remainder semantics.
@@ -226,6 +240,18 @@ Evaluate a limit with a call-scoped analytic contract for named functions.
 Finite image points and the variable approach domain must be admissible.
 Unspecified functions receive no continuity assumption. Value mode is the
 default; return_result=True exposes status, hypotheses and evidence.
+
+## `analyze`
+
+```python
+analyze(operation, /, *args, budget=None, **kwargs)
+```
+
+Evaluate one operation with an optional budget and a proof-stage trace.
+
+The result's value is the operation's return value. Budget exhaustion
+returns a report with no value. Other exceptions propagate as usual.
+Nested calls share the enclosing budget as well as their own budget.
 
 ## `argmax`
 
@@ -270,6 +296,20 @@ Return a certified exact finite cluster set on a continuous real approach.
 Linear sine/cosine phases and imaginary fixed powers have bounded direct
 certificates. Other expressions return an unresolved ``ExactClusterResult``.
 Infinite values are excluded from these finite cluster sets.
+
+## `coefficient_asymptotic`
+
+```python
+coefficient_asymptotic(generating_function, variable, index, *, terms=3, assumptions=True, return_result=False)
+```
+
+Expand [variable**index] of a supported ordinary generating function.
+
+Exact rational functions use all verified poles. Algebraic and
+logarithmic powers of normalized linear factors use singularity transfer
+and retain each singularity's exponential phase. Unsupported functions
+return an unresolved record. The index tends to infinity through the
+nonnegative integers. Assumptions may specialize fixed parameters.
 
 ## `complex_limit`
 
@@ -338,12 +378,12 @@ instantiate :class:`ScaleDiscovery` directly and call ``discover()``.
 discrete_limit(expr: 'sp.Expr', variable: 'sp.Symbol', point: 'sp.Expr' = oo, *, assumptions=True, return_result: 'bool' = False)
 ```
 
-Compute a certified limit along integer values of ``variable``.
+Compute a limit along an integer lattice at positive or negative infinity.
 
-The direct route is used when the ordinary real limit is proved.  For
-quotients at positive infinity, a Stolz-Cesaro reduction is attempted
-when the denominator is eventually increasing and unbounded.  Failure to
-prove those hypotheses leaves the result unknown.
+A parity assumption restricts the integer chart to even or odd indices.
+At positive infinity, the Stolz–Cesaro reduction requires an eventually
+increasing, unbounded denominator on the admitted lattice. Finite points
+and unresolved hypotheses return an uncertified result.
 
 ## `dsolve`
 
@@ -374,7 +414,7 @@ Return whether two expressions are asymptotically equivalent at a germ.
 ## `expectation`
 
 ```python
-expectation(expr: 'sp.Expr', random_symbol: 'RandomSymbol | None' = None, *, parameter: 'sp.Symbol', point: 'sp.Expr' = oo, terms: 'int' = 4, method: "Literal['auto', 'exact', 'density', 'pmf', 'laplace', 'sum', 'series', 'summation-by-parts', 'saddle', 'euler-maclaurin', 'mellin', 'riemann', 'zeilberger', 'poisson', 'oscillatory']" = 'auto', bindings: 'dict[object, object] | None' = None, condition: 'sp.Expr | None' = None, assumptions: 'sp.Expr' = True, return_result=False)
+expectation(expr: 'sp.Expr', random_symbol: 'RandomSymbol | None' = None, *, parameter: 'sp.Symbol', point: 'sp.Expr' = oo, direction: "Literal['+', '-'] | None" = None, terms: 'int' = 4, method: "Literal['auto', 'exact', 'density', 'pmf', 'laplace', 'sum', 'series', 'summation-by-parts', 'saddle', 'euler-maclaurin', 'mellin', 'riemann', 'zeilberger', 'poisson', 'oscillatory']" = 'auto', bindings: 'dict[object, object] | None' = None, condition: 'sp.Expr | None' = None, assumptions: 'sp.Expr' = True, return_result=False)
 ```
 
 Compute the asymptotic expectation of ``expr``.
@@ -382,7 +422,9 @@ Compute the asymptotic expectation of ``expr``.
 The first argument is always the expression being averaged and may depend
 on one or more SymPy random variables. ``bindings`` may map ordinary SymPy
 symbols in that expression to ``RandomSymbol`` objects; ``condition`` forms
-a conditional expectation through SymPy's probability-space machinery.
+a scalar conditional expectation on the original law's support when
+the conditioning mass is provably positive. The conditional route
+evaluates the exact ratio of the restricted moment and event mass.
 ``auto`` first asks SymPy for the exact joint expectation. If that route does
 not settle the problem, the package provides density/PMF and
 Laplace/saddle fallbacks for a single random variable; ``random_symbol`` can
@@ -402,6 +444,18 @@ Explain any public result through one stable presentation boundary.
 Result types may implement ``PublicResult.explain`` directly. For other
 public records, common status, method, certification, and limitation fields
 are summarized without coupling theorem code to presentation logic.
+
+## `finite_part`
+
+```python
+finite_part(expr, variable, point=0, *, direction='+', assumptions=True, return_result=False)
+```
+
+Return the constant in the directed real Laurent–log expansion.
+
+The distance is abs(variable - point). The finite part is the
+coefficient of distance**0 * log(distance)**0. Diverging algebraic or
+logarithmic terms are discarded only after order zero is complete.
 
 ## `hyperasymptotic_series`
 
@@ -449,10 +503,11 @@ inverse(expr, variable: 'sp.Symbol | None' = None, inverse_variable: 'sp.Symbol 
 
 Asymptotically invert ``y=f(x)`` at a finite point or infinity.
 
-Infinite inversion is reduced exactly to local reversion by reciprocal
-coordinates. If ``f(x)->oo`` we revert ``1/f(1/u)`` against ``z=1/y``;
-if ``f(x)->0`` we revert ``f(1/u)`` against ``y``. The returned expression
-is mapped back to the original inverse variable.
+A real source tail uses the positive reciprocal distance to the source.
+A directed infinite output uses its reciprocal magnitude. A vanishing
+output uses its magnitude. Only inverse branches with positive source
+distance are admissible, and the final series uses the signed output
+variable. An unresolved output side or source branch is declined.
 
 The root API returns the mathematical value. Use ``return_result=True`` for the full representation and evidence record. Unresolved or unproved formal calculations retain their records.
 
@@ -470,10 +525,15 @@ the representation supplies one. An exhausted expansion has leading term 0.
 ## `limit`
 
 ```python
-limit(expr, variables, target, *, domain=True, assumptions=True, return_result=False)
+limit(expr, variables, target, *, domain=True, assumptions=True, analytic_functions=(), return_result=False, budget=None, diagnostics=False)
 ```
 
-Compute a proof-aware limit within a shared call-scoped analysis context.
+Compute a proof-aware limit with optional call-scoped analytic heads.
+
+Declared analytic functions can certify a finite multivariate radial pole
+on the parameter fiber where its limiting numerator is nonzero.
+Supplying an EvaluationBudget or requesting diagnostics returns an
+EvaluationResult containing the structured limit and executed stages.
 
 ## `lindstedt_poincare`
 
@@ -505,7 +565,7 @@ Return whether ``left`` is little-o of ``right`` at the requested germ.
 ## `local_series`
 
 ```python
-local_series(expr: 'sp.Expr', variable: 'sp.Symbol', point: 'sp.Expr' = 0, *, depth: 'int' = 4, return_result=False)
+local_series(expr: 'sp.Expr', variable: 'sp.Symbol', point: 'sp.Expr' = 0, *, depth: 'int' = 4, assumptions: 'sp.Basic' = True, return_result=False)
 ```
 
 Expand a scalar local germ after exact algebraic cancellation.
@@ -535,10 +595,11 @@ mellin(expr: 'sp.Expr', variable: 'sp.Symbol', transform_variable: 'sp.Symbol', 
 
 Extract inverse-Mellin asymptotic terms from explicit transform poles.
 
-Only transforms returned explicitly by SymPy with a fundamental strip are
-accepted. Pole enumeration is restricted to finite polynomial/rational
-denominators; unresolved Gamma lattices and contour-growth conditions are
-reported as obligations instead of being guessed.
+The transform must be proper rational with a valid fundamental strip
+and an enumerable, ordered real pole set. The residues on the left give
+the near-zero expansion, while the residues on the right enter the tail
+expansion with reversed orientation. The pole budget keeps the dominant
+terms. Unresolved strips, poles and contour conditions carry obligations.
 
 The root API returns the mathematical value. Use ``return_result=True`` for the full representation and evidence record. Unresolved or unproved formal calculations retain their records.
 
@@ -561,10 +622,11 @@ multiseries(expr: 'sp.Expr', variable: 'sp.Symbol', *, scale: 'Scale | Iterable[
 Create a lazy multiseries or request an inclusive algebraic ``order``.
 
 ``terms`` retains its historical count-based behavior. ``order=0`` instead
-requests every Laurent-logarithmic contribution through algebraic degree
+requests every Laurent--logarithmic contribution through algebraic degree
 zero (including divergent negative powers), with a formal completeness
 indicator. The order-targeted method performs one bounded local SymPy
 expansion; it does not run term-count doubling.
+A Piecewise expansion requires proof of the first eventual branch.
 
 The root API returns the mathematical value. Use ``return_result=True`` for the full representation and evidence record. Unresolved or unproved formal calculations retain their records.
 
@@ -596,36 +658,39 @@ positive local parameter before invoking :func:`asymptotic.limit`.
 path_limit(expr, variable, point, *, path: 'ParametricContour', assumptions=True, return_result=False)
 ```
 
-Compute a certified limit along the terminal germ of a parametric contour.
+Compute a limit along the terminal germ of a parametric contour.
+
+The terminal germ must approach the stated point and remain in the
+declared variable domain. An incompatible contour raises ``ValueError``.
 
 ## `probability`
 
 ```python
-probability(event: 'sp.Expr', random_symbol: 'RandomSymbol | None' = None, *, parameter: 'sp.Symbol', point: 'sp.Expr' = oo, terms: 'int' = 4, method: "Literal['auto', 'exact', 'density', 'pmf', 'laplace', 'sum', 'series', 'summation-by-parts', 'saddle', 'euler-maclaurin', 'mellin', 'riemann', 'zeilberger', 'poisson', 'oscillatory']" = 'auto', bindings: 'dict[object, object] | None' = None, condition: 'sp.Expr | None' = None, assumptions: 'sp.Expr' = True, return_result=False)
+probability(event: 'sp.Expr', random_symbol: 'RandomSymbol | None' = None, *, parameter: 'sp.Symbol', point: 'sp.Expr' = oo, direction: "Literal['+', '-'] | None" = None, terms: 'int' = 4, method: "Literal['auto', 'exact', 'density', 'pmf', 'laplace', 'sum', 'series', 'summation-by-parts', 'saddle', 'euler-maclaurin', 'mellin', 'riemann', 'zeilberger', 'poisson', 'oscillatory']" = 'auto', bindings: 'dict[object, object] | None' = None, condition: 'sp.Expr | None' = None, assumptions: 'sp.Expr' = True, return_result=False)
 ```
 
 Compute an asymptotic probability for an event.
 
-``event`` may contain SymPy ``RandomSymbol`` objects directly, or ordinary
-symbols may be mapped to random symbols with ``bindings``.  Exact SymPy
-probability is attempted before a one-random-variable fallback, so exact
-joint events are supported when SymPy can evaluate them.  ``condition``
-requests conditional probability.  Structural density/PMF and Laplace
-fallbacks remain one-dimensional.
+``event`` may contain a SymPy ``RandomSymbol`` directly or use ordinary
+symbols mapped through ``bindings``. Scalar affine comparisons and their
+Boolean combinations are evaluated on the original support. Conditional
+probabilities require a provably positive conditioning probability.
+Fixed affine comparisons of independent Gaussian variables can use
+SymPy's joint reduction. Other unsupported events return ``UNKNOWN``.
 
 The root API returns the mathematical value. Use ``return_result=True`` for the full representation and evidence record. Unresolved or unproved formal calculations retain their records.
 
 ## `product`
 
 ```python
-product(factor: 'sp.Expr', variable: 'sp.Symbol', lower: 'sp.Expr', upper: 'sp.Expr', *, parameter: 'sp.Symbol', point: 'sp.Expr' = oo, terms: 'int' = 4, assumptions: 'sp.Expr' = True, return_result=False)
+product(factor: 'sp.Expr', variable: 'sp.Symbol', lower: 'sp.Expr', upper: 'sp.Expr', *, parameter: 'sp.Symbol', point: 'sp.Expr' = oo, terms: 'int' = 4, method: 'SumMethod' = 'auto', assumptions: 'sp.Expr' = True, return_result=False)
 ```
 
 Expand a positive real product through ``exp(sum(log(factor)))``.
 
-Certification is inherited from the asymptotic-sum proof and additionally
-requires positivity of the factor under the supplied assumptions. Products
-with unresolved sign or branch behavior are returned as uncertified.
+A certified logarithmic error that tends to zero yields a relative
+product error of the same asymptotic order. Products with unresolved
+positivity or a logarithmic error that may persist are uncertified.
 
 The root API returns the mathematical value. Use ``return_result=True`` for the full representation and evidence record. Unresolved or unproved formal calculations retain their records.
 
@@ -675,6 +740,18 @@ several variables, coordinate and deterministic pseudo-random rays can
 multivariate statement.
 
 The root API returns the mathematical value. Use ``return_result=True`` for the full representation and evidence record. Unresolved or unproved formal calculations retain their records.
+
+## `residue`
+
+```python
+residue(expr, variable, point=0, *, assumptions=True, return_result=False)
+```
+
+Return the coefficient of (variable - point)**-1 at a meromorphic point.
+
+The local quotient must have single-valued analytic numerator and
+denominator germs with a stable denominator order. Branch points and
+essential singularities return an unresolved coefficient record.
 
 ## `root`
 

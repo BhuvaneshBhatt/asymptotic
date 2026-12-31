@@ -1,12 +1,9 @@
 """Asymptotic expectation and probability by structural statistical reduction.
 
-The implementation follows four increasingly structural routes:
-
-1. exact SymPy statistics reduction when it produces a usable expression;
-2. reduction to the defining density or PMF integral/sum;
-3. normalization of parameter-dependent continuous domains by an asymptotic
-   scale substitution;
-4. endpoint or interior-saddle Laplace expansion.
+Single-observation probabilities are reduced on the original support before
+exact evaluation or asymptotic analysis. Expectation can also use SymPy's
+statistics reductions. Moving domains and Laplace routes operate on the
+resulting density or PMF.
 
 Laplace results are marked formal unless an exact reduction was
 used.  Local saddle calculations alone do not prove global dominance or a
@@ -15,24 +12,44 @@ uniform tail bound, so the package does not manufacture a certified remainder.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from itertools import combinations, islice
 from typing import Literal
 
 import sympy as sp
 from funcprops import normalize_assumptions
-from sympy.stats import E, P, density, given
+from sympy.core.evalf import prec_to_dps
+from sympy.core.relational import Relational
+from sympy.stats import E, P, density
 from sympy.stats.crv import ContinuousDistribution, SingleContinuousPSpace
+from sympy.stats.crv_types import ExponentialDistribution, NormalDistribution
 from sympy.stats.drv import DiscreteDistribution, SingleDiscretePSpace
 from sympy.stats.frv import SingleFiniteDistribution, SingleFinitePSpace
 from sympy.stats.joint_rv import JointDistribution, JointPSpace, JointRandomSymbol
 from sympy.stats.rv import RandomSymbol
 
 from ._power_simplify import analytic_powsimp, power_expand_exact
+from ._statistical_limit import StatisticalLimit
+from ._statistical_remainders import (
+    divide_expansions,
+    expansion_candidate,
+    ratio_error_bound,
+    statistical_truncation,
+    sum_error,
+)
+from ._statistical_windows import poisson_window, shrinking_window
 from ._symbolic_errors import SYMBOLIC_ERRORS
-from ._symbolic_policy import bounded_assumption_sign, bounded_limit, bounded_solve_one
+from ._symbolic_policy import (
+    bounded_ask,
+    bounded_assumption_entails,
+    bounded_assumption_sign,
+    bounded_limit,
+    bounded_solve_one,
+    real_rational_poles,
+)
 from .context import AsymptoticContext
 from .instrumentation import record_symbolic_event
-from .remainder import Remainder
+from .remainder import FiniteErrorBound, Remainder, Truncation
 from .sums import DISCRETE_STAT_METHODS, SUM_METHODS
 from .theorem_registry import CertificationStrength, Theorem, TheoremRegistry
 from .transseries import TransseriesExpansion, transseries_from_expression
@@ -62,6 +79,10 @@ def _apply_random_bindings(
                 raise TypeError(
                     "multivariate binding keys must contain only SymPy Symbols"
                 )
+            if len(set(symbols)) != len(symbols) or any(
+                item in replacements for item in symbols
+            ):
+                raise ValueError("each symbol may be bound only once")
             if isinstance(prob_spec, JointRandomSymbol):
                 joint = prob_spec
             elif isinstance(prob_spec, JointDistribution):
@@ -85,6 +106,8 @@ def _apply_random_bindings(
             continue
         if not isinstance(symbol, sp.Symbol):
             raise TypeError("bindings must use SymPy Symbols or symbol tuples as keys")
+        if symbol in replacements:
+            raise ValueError("each symbol may be bound only once")
         if isinstance(prob_spec, RandomSymbol):
             replacements[symbol] = prob_spec
             continue
@@ -193,32 +216,72 @@ class StatisticalResult:
     remainder: Remainder | None = None
     certificate: object | None = None
     normalization: object | None = None
+    sources: tuple[StatisticalResult, ...] = ()
+    direction: str | None = None
+    error_bound: FiniteErrorBound | None = None
+    _chart: StatisticalLimit | None = field(default=None, repr=False, compare=False)
+    _chart_series: TransseriesExpansion | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def __post_init__(self):
+        if sp.S.true in self.conditions:
+            object.__setattr__(
+                self,
+                "conditions",
+                tuple(
+                    condition
+                    for condition in self.conditions
+                    if condition is not sp.S.true
+                ),
+            )
+        if self.remainder is None and self.status == "EXACT":
+            object.__setattr__(
+                self, "remainder", Remainder.exact_zero(self.parameter, self.point)
+            )
 
     @property
     def certified(self) -> bool:
         return self.status in ("EXACT", "CERTIFIED")
 
+    def truncation(self, terms: int | None = None) -> Truncation:
+        """Return a prefix together with the error for that specific prefix."""
+        if self._chart is not None and self._chart_series is not None:
+            truncation = self._chart.restore_truncation(
+                self._chart_series.truncation(terms)
+            )
+        elif self.series is not None:
+            truncation = self.series.truncation(terms)
+        else:
+            truncation = None
+        if truncation is not None:
+            bound = self.error_bound
+            if bound is not None:
+                bound = bound.include_defect(self.expression - truncation.prefix)
+            return replace(
+                truncation,
+                error_bound=bound,
+                conditions=self.conditions,
+                direction=self.direction,
+            )
+        return statistical_truncation(self, terms)
+
     def truncate(self, terms: int | None = None) -> sp.Expr:
-        if self.series is None:
-            return self.expression
-        return self.series.truncate(terms)
+        """Return the selected prefix. Use truncation to retain its error."""
+        return self.truncation(terms).prefix
 
 
 def _prepare_statistical_query(
     expression: sp.Expr,
     *,
     bindings: dict[object, object] | None,
-    condition: sp.Expr | None,
     random_symbol: RandomSymbol | None,
     method: str,
     label: str,
 ) -> sp.Expr:
-    """Normalize bindings/conditioning and validate common query options."""
+    """Normalize bindings and validate common query options."""
 
     expression = _apply_random_bindings(expression, bindings)
-    if condition is not None:
-        condition = _apply_random_bindings(condition, bindings)
-        expression = given(expression, condition)
     if random_symbol is not None and not isinstance(random_symbol, RandomSymbol):
         raise TypeError("random_symbol must be a SymPy RandomSymbol")
     if method not in _STATISTICAL_METHODS:
@@ -241,7 +304,11 @@ def _probability_space_kind(rv: RandomSymbol) -> str:
 def _validate_route_method(method: str, kind: str) -> None:
     """Reject statistical methods that are incompatible with the probability space."""
 
-    if kind == "continuous" and method in DISCRETE_STAT_METHODS - {"auto", "exact"}:
+    if kind == "continuous" and method in DISCRETE_STAT_METHODS - {
+        "auto",
+        "exact",
+        "series",
+    }:
         raise TypeError(f"{method} method requires a discrete random variable")
     if kind == "discrete" and method in {"density", "laplace"}:
         raise TypeError(f"{method} method requires a continuous random variable")
@@ -276,33 +343,30 @@ def _finite_asymptotic_series(
     """Convert a usable exact/formal expression into a finite transseries."""
 
     expr = analytic_powsimp(sp.sympify(expr))
-    candidate = expr
-    # Analytic small corrections such as exp(1/n) should be expanded before
-    # monomial parsing.  Failure is harmless: log-exp expressions may already
-    # be native transmonomials.
-    try:
-        expanded = sp.series(expr, parameter, point, max(2, terms)).removeO()
-        # SymPy represents beyond-all-orders exponential tails by the zero
-        # Poincare series.  Keep the original expression in that case so the
-        # transseries layer retains its exponential scale.
-        if expanded != expr and not (expanded == 0 and expr != 0):
-            candidate = expanded
-    except SYMBOLIC_ERRORS:
-        pass
-    if remainder is None:
-        remainder = (
-            Remainder.exact_zero(parameter, point, source="exact statistical reduction")
-            if complete and candidate == expr
-            else Remainder.unknown(
-                parameter,
-                point,
-                source=(
-                    "truncated exact statistical expression"
-                    if complete
-                    else "formal Laplace/statistical asymptotic expansion"
-                ),
-            )
-        )
+    if expr.has(sp.Piecewise):
+        return None
+    underlying = remainder or (
+        Remainder.exact_zero(parameter, point)
+        if complete
+        else Remainder.unknown(parameter, point)
+    )
+    if point is sp.oo and all(
+        dependent == parameter ** dependent.as_powers_dict().get(parameter, 0)
+        for term in sp.Add.make_args(sp.expand_mul(expr))
+        for _, dependent in (term.as_independent(parameter, as_Add=False),)
+    ):
+        # A sparse Laurent or Puiseux polynomial already lists every
+        # monomial. An ordinary degree cutoff can erase later known terms.
+        candidate = expr
+        defect = Remainder.exact_zero(parameter, point)
+    else:
+        candidate, defect = expansion_candidate(expr, parameter, point, max(2, terms))
+    # A zero ordinary power series can hide the entire exponential scale.
+    if (candidate == 0 and expr != 0) or (
+        underlying.is_certified and not defect.is_certified and not complete
+    ):
+        candidate, defect = expr, Remainder.exact_zero(parameter, point)
+    remainder = sum_error(underlying, defect)
     try:
         return transseries_from_expression(
             candidate,
@@ -353,82 +417,165 @@ def _result_from_expression(
         domain,
         transformation,
         conditions,
-        remainder,
+        series.remainder if series is not None and status != "EXACT" else remainder,
         certificate,
     )
 
 
-def _usable_exact(expr: sp.Expr, parameter: sp.Symbol) -> bool:
-    if expr.has(sp.Integral, sp.Sum):
+def _usable_exact(expr: sp.Expr) -> bool:
+    if expr.has(sp.Integral, sp.Sum, sp.nan, sp.zoo, RandomSymbol):
         return False
     # Unevaluated statistics objects are function applications whose names are
     # stable enough to reject without depending on private SymPy classes.
     names = {getattr(node.func, "__name__", "") for node in sp.preorder_traversal(expr)}
     if {"Expectation", "Probability"} & names:
         return False
-    return bool(parameter in expr.free_symbols or not expr.free_symbols)
+    return True
 
 
-def _try_exact_expectation(expr: sp.Expr, parameter: sp.Symbol) -> sp.Expr | None:
+def _try_exact_expectation(expr: sp.Expr, assumptions: sp.Basic) -> sp.Expr | None:
     if sp.count_ops(expr) > 100:
         return None
     try:
+        symbols = _random_symbols(expr)
+        if len(symbols) == 1:
+            rv = symbols[0]
+            if isinstance(rv.pspace, SingleContinuousPSpace):
+                support = _support(rv)
+                if isinstance(support, sp.Interval):
+                    integrand, variable = _continuous_reduction(expr, rv, support)
+                    reduction = _set_integral(integrand, variable, support)
+                    if integrand.is_rational_function(variable):
+                        value = _evaluate_reduction(reduction, assumptions=assumptions)
+                        return (
+                            value
+                            if value is not None and _usable_exact(value)
+                            else None
+                        )
+                    obstructed, value = _weighted_real_pole(reduction, assumptions)
+                    if obstructed:
+                        return value
         value = sp.sympify(E(expr))
         if sp.count_ops(value) <= 160:
             value = sp.simplify(value.rewrite(sp.erfc))
     except SYMBOLIC_ERRORS:
         return None
-    if _usable_exact(value, parameter):
+    if _usable_exact(value):
         record_symbolic_event("stat_exact_reductions")
         return value
     return None
 
 
-def _try_exact_probability(event: sp.Expr, parameter: sp.Symbol) -> sp.Expr | None:
-    if sp.count_ops(event) > 100:
-        return None
-    try:
-        value = sp.sympify(P(event))
-        if sp.count_ops(value) <= 160:
-            value = sp.simplify(value.rewrite(sp.erfc))
-    except SYMBOLIC_ERRORS:
-        return None
-    if _usable_exact(value, parameter):
-        record_symbolic_event("stat_exact_reductions")
-        return value
-    return None
-
-
-def _event_domain(event: sp.Expr, rv: RandomSymbol) -> sp.Set | None:
-    """Return the one-dimensional set described by a simple event."""
-
-    if isinstance(event, sp.Equality):
-        if event.lhs == rv:
-            return sp.FiniteSet(event.rhs)
-        if event.rhs == rv:
-            return sp.FiniteSet(event.lhs)
-        return None
-    if not isinstance(
-        event, (sp.StrictGreaterThan, sp.GreaterThan, sp.StrictLessThan, sp.LessThan)
+def _try_exact_probability(event: sp.Expr, assumptions: sp.Basic) -> sp.Expr | None:
+    """Reduce an affine comparison of independent Gaussian variables to one CDF."""
+    symbols = _random_symbols(event)
+    if (
+        len(symbols) < 2
+        or not isinstance(event, Relational)
+        or len({rv.pspace for rv in symbols}) != len(symbols)
+        or not all(
+            isinstance(rv.pspace, SingleContinuousPSpace)
+            and isinstance(rv.pspace.distribution, NormalDistribution)
+            for rv in symbols
+        )
+        or sp.count_ops(event) > 100
     ):
         return None
-    if event.lhs == rv:
-        value = event.rhs
-        if isinstance(event, (sp.StrictGreaterThan, sp.GreaterThan)):
-            return sp.Interval(
-                value, sp.oo, left_open=isinstance(event, sp.StrictGreaterThan)
-            )
+    polynomial = (event.lhs - event.rhs).as_poly(*symbols)
+    if polynomial is None or polynomial.total_degree() > 1:
+        return None
+    mean, variance = polynomial.TC(), sp.S.Zero
+    for rv in symbols:
+        coefficient = polynomial.coeff_monomial(rv)
+        location, scale = rv.pspace.distribution.args
+        if _decide(scale > 0, assumptions) is not True:
+            return None
+        if (
+            coefficient.is_real is not True
+            and bounded_ask(sp.Q.real(coefficient), assumptions) is not True
+        ):
+            return None
+        mean += coefficient * location
+        variance += (coefficient * scale) ** 2
+    if variance == 0:
+        return sp.Piecewise((1, event.func(mean, 0)), (0, True))
+    if isinstance(event, sp.Equality):
+        value = sp.S.Zero
+    elif isinstance(event, sp.Unequality):
+        value = sp.S.One
+    else:
+        sign = -1 if isinstance(event, (sp.StrictGreaterThan, sp.GreaterThan)) else 1
+        value = sp.erfc(sign * mean / sp.sqrt(2 * variance)) / 2
+    if variance.is_positive is not True:
+        value = sp.Piecewise((value, variance > 0), (1, event.func(mean, 0)), (0, True))
+    return value
+
+
+def _decide(condition, assumptions):
+    if condition in (sp.S.true, sp.S.false):
+        return condition is sp.S.true
+    if assumptions is not sp.S.true and isinstance(condition, Relational):
+        difference = condition.lhs - condition.rhs
+        predicate = {
+            sp.StrictGreaterThan: sp.Q.positive,
+            sp.StrictLessThan: sp.Q.negative,
+            sp.GreaterThan: sp.Q.nonnegative,
+            sp.LessThan: sp.Q.nonpositive,
+            sp.Equality: sp.Q.zero,
+            sp.Unequality: sp.Q.nonzero,
+        }.get(type(condition))
+        if predicate is not None:
+            decision = bounded_ask(predicate(difference), assumptions)
+            if decision is not None:
+                return decision
+    return bounded_assumption_entails(condition, assumptions)
+
+
+def _event_domain(event, rv, assumptions):
+    """Pull affine Boolean comparisons back to sets in the observation coordinate."""
+    if event in (sp.S.true, sp.S.false):
+        return sp.S.Reals if event is sp.S.true else sp.S.EmptySet
+    if isinstance(event, (sp.And, sp.Or)):
+        parts = tuple(_event_domain(arg, rv, assumptions) for arg in event.args)
+        if any(part is None for part in parts):
+            return None
+        combine = sp.Intersection if isinstance(event, sp.And) else sp.Union
+        return combine(*parts, evaluate=False)
+    if isinstance(event, sp.Not):
+        negated = event.to_nnf()
+        return None if negated == event else _event_domain(negated, rv, assumptions)
+    if not isinstance(event, Relational):
+        return None
+    polynomial = (event.lhs - event.rhs).as_poly(rv)
+    if polynomial is None or polynomial.degree() > 1:
+        return None
+    slope, intercept = polynomial.nth(1), polynomial.nth(0)
+    if slope.is_extended_real is False:
+        return None
+    if _decide(sp.Eq(slope, 0), assumptions) is True:
+        holds = _decide(event.func(intercept, 0), assumptions)
+        if holds is None:
+            return None
+        return sp.S.Reals if holds else sp.S.EmptySet
+    positive = _decide(slope > 0, assumptions)
+    negative = False if positive is True else _decide(slope < 0, assumptions)
+    if positive is not True and negative is not True:
+        return None
+    bound = -intercept / slope
+    if isinstance(event, sp.Equality):
+        return sp.FiniteSet(bound)
+    if bound.is_extended_real is False:
+        return None
+    if isinstance(event, sp.Unequality):
+        return sp.Union(sp.Interval.open(-sp.oo, bound), sp.Interval.open(bound, sp.oo))
+    relation = event.reversed if negative is True else event
+    if isinstance(relation, (sp.StrictGreaterThan, sp.GreaterThan)):
         return sp.Interval(
-            -sp.oo, value, right_open=isinstance(event, sp.StrictLessThan)
+            bound, sp.oo, left_open=isinstance(relation, sp.StrictGreaterThan)
         )
-    if event.rhs == rv:
-        value = event.lhs
-        if isinstance(event, (sp.StrictGreaterThan, sp.GreaterThan)):
-            return sp.Interval(
-                -sp.oo, value, right_open=isinstance(event, sp.StrictGreaterThan)
-            )
-        return sp.Interval(value, sp.oo, left_open=isinstance(event, sp.StrictLessThan))
-    return None
+    return sp.Interval(
+        -sp.oo, bound, right_open=isinstance(relation, sp.StrictLessThan)
+    )
 
 
 def _support(rv: RandomSymbol) -> sp.Set:
@@ -448,7 +595,7 @@ def _continuous_reduction(
     domain: sp.Set,
 ) -> tuple[sp.Expr, sp.Symbol]:
     z = sp.Dummy(str(rv.symbol), real=True)
-    pdf = sp.sympify(density(rv)(z))
+    pdf = _restrict_piecewise_to_support(density(rv)(z), _support(rv), z)
     observed = sp.sympify(integrand).xreplace({rv: z})
     record_symbolic_event("stat_density_routes")
     return analytic_powsimp(observed * pdf), z
@@ -460,11 +607,23 @@ def _discrete_components(
 ) -> tuple[sp.Expr, sp.Expr, sp.Symbol]:
     """Return observable, PMF, and lattice variable without losing positivity."""
 
-    k = sp.Dummy(str(rv.symbol), integer=True)
-    pmf = sp.sympify(density(rv)(k))
+    options = (
+        {"real": True}
+        if isinstance(rv.pspace, SingleFinitePSpace)
+        and _support(rv).is_subset(sp.S.Integers) is not True
+        else {"integer": True}
+    )
+    k = sp.Dummy(str(rv.symbol), **options)
+    pmf = _density_value(rv, k)
     observed = sp.sympify(integrand).xreplace({rv: k})
     record_symbolic_event("stat_pmf_routes")
     return observed, pmf, k
+
+
+def _density_value(rv, value):
+    """Evaluate both formula-backed and dictionary-backed SymPy densities."""
+    formula = sp.sympify(density(rv)(value))
+    return formula(value) if isinstance(formula, sp.Lambda) else formula
 
 
 def _support_assumptions(domain: sp.Set, variable: sp.Symbol) -> sp.Expr:
@@ -472,6 +631,8 @@ def _support_assumptions(domain: sp.Set, variable: sp.Symbol) -> sp.Expr:
 
     if domain == sp.S.Naturals0:
         return sp.Q.nonnegative(variable)
+    if domain == sp.S.Naturals:
+        return sp.Q.positive(variable)
     if domain == sp.S.Integers:
         return sp.S.true
     if isinstance(domain, sp.Range) and domain.step == 1:
@@ -508,22 +669,23 @@ def _restrict_piecewise_to_support(
         return expression
     assumptions = _support_assumptions(domain, variable)
     for value, condition in expression.args:
-        if condition is True or condition is sp.S.true:
-            continue
         try:
             refined = sp.refine(condition, assumptions)
         except (TypeError, ValueError, NotImplementedError):
             refined = condition
         if refined is sp.S.true:
             return sp.sympify(value)
+        if refined is not sp.S.false:
+            # A later true clause has lower priority than an unresolved clause.
+            return expression
     return expression
 
 
 def _set_integral(expr: sp.Expr, variable: sp.Symbol, domain: sp.Set) -> sp.Expr:
     if isinstance(domain, sp.Interval):
         return sp.Integral(expr, (variable, domain.start, domain.end))
-    if isinstance(domain, sp.FiniteSet):
-        return sp.Add(*(expr.xreplace({variable: value}) for value in domain))
+    if domain is sp.S.EmptySet or isinstance(domain, sp.FiniteSet):
+        return sp.S.Zero
     raise NotImplementedError(f"continuous domain {domain} is not an interval")
 
 
@@ -538,8 +700,8 @@ def _discrete_bounds(domain: sp.Set) -> tuple[sp.Expr, sp.Expr] | None:
         if part == sp.S.Integers:
             seen = True
             continue
-        if part == sp.S.Naturals0:
-            lower = sp.Max(lower, sp.S.Zero)
+        if part in (sp.S.Naturals, sp.S.Naturals0):
+            lower = sp.Max(lower, int(part is sp.S.Naturals))
             seen = True
             continue
         if isinstance(part, sp.Range) and part.step == 1:
@@ -567,27 +729,809 @@ def _discrete_bounds(domain: sp.Set) -> tuple[sp.Expr, sp.Expr] | None:
 
 
 def _set_sum(expr: sp.Expr, variable: sp.Symbol, domain: sp.Set) -> sp.Expr:
+    if domain is sp.S.EmptySet:
+        return sp.S.Zero
     if isinstance(domain, sp.FiniteSet):
         return sp.Add(*(expr.xreplace({variable: value}) for value in domain))
     bounds = _discrete_bounds(domain)
     if bounds is not None:
         lo, hi = bounds
-        return sp.Sum(expr, (variable, lo, hi))
+        # SymPy assigns a signed value to a reversed sum. An empty event has mass zero.
+        return sp.Piecewise(
+            (sp.S.Zero, hi < lo), (sp.Sum(expr, (variable, lo, hi)), True)
+        )
     raise NotImplementedError(
         f"discrete domain {domain} is not a supported integer range"
     )
 
 
-def _evaluate_reduction(reduction: sp.Expr) -> sp.Expr | None:
+def _intersection_parts(domain):
+    if not isinstance(domain, sp.Intersection):
+        return (domain,)
+    return tuple(part for arg in domain.args for part in _intersection_parts(arg))
+
+
+def _event_cells(parts):
+    """Expand unions by inclusion-exclusion so overlapping parts count once."""
+    for index, part in enumerate(parts):
+        if isinstance(part, sp.Union):
+            remaining = parts[:index] + parts[index + 1 :]
+            for size in range(1, len(part.args) + 1):
+                sign = 1 if size % 2 else -1
+                for combination in combinations(part.args, size):
+                    selected = tuple(
+                        cell for arg in combination for cell in _intersection_parts(arg)
+                    )
+                    for coefficient, cell in _event_cells(remaining + selected):
+                        yield sign * coefficient, cell
+            return
+    yield 1, parts
+
+
+def _interval_reduction(density_expr, variable, parts, assumptions):
+    """Clip intervals and guard the integral when endpoint order is unknown."""
+    if not all(isinstance(part, sp.Interval) for part in parts):
+        raise NotImplementedError("continuous event does not reduce to intervals")
+    lower = sp.Max(*(part.start for part in parts))
+    upper = sp.Min(*(part.end for part in parts))
+    nonempty = lower < upper
+    decision = _decide(nonempty, assumptions)
+    if decision is False:
+        return sp.S.Zero, sp.S.EmptySet
+    reduction = sp.Integral(density_expr, (variable, lower, upper))
+    if decision is None:
+        return sp.Piecewise((reduction, nonempty), (0, True)), None
+    # Preserve endpoint membership when an original bound supplies the endpoint.
+    # For unordered Max/Min bounds retain the original domain as metadata.
+    left = tuple(part.left_open for part in parts if part.start == lower)
+    right = tuple(part.right_open for part in parts if part.end == upper)
+    domain = None
+    if left and right:
+        domain = sp.Interval(lower, upper, left_open=any(left), right_open=any(right))
+    return reduction, domain
+
+
+def _event_cell_reduction(density_expr, variable, parts, assumptions, kind):
+    if sp.S.EmptySet in parts:
+        return sp.S.Zero, sp.S.EmptySet
+    if kind == "continuous":
+        if any(isinstance(part, sp.FiniteSet) for part in parts):
+            return sp.S.Zero, None
+        return _interval_reduction(density_expr, variable, parts, assumptions)
+
+    domain = sp.Intersection(*parts, evaluate=False)
+    candidates = min(
+        (part for part in parts if isinstance(part, sp.FiniteSet)),
+        key=len,
+        default=None,
+    )
+    if candidates is not None:
+        masses = []
+        for value in candidates:
+            membership = domain.contains(value)
+            if membership is not sp.S.false:
+                mass = density_expr.xreplace({variable: value})
+                masses.append(sp.Piecewise((mass, membership), (0, True)))
+        return sp.Add(*masses), domain
+    return _set_sum(density_expr, variable, domain), domain
+
+
+def _event_measure_reduction(event_set, rv, kind, assumptions, *, observable=sp.S.One):
+    """Integrate an observable on an event in the original probability space."""
+    support = _support(rv)
+    if event_set is sp.S.EmptySet:
+        return sp.S.Zero, None, event_set
+    if observable == 1 and event_set in (sp.S.Reals, support):
+        return sp.S.One, None, support
+    # SymPy's integer/interval intersection can compare symbolic endpoints
+    # with Python's max(). Keep the intersection symbolic until clipping.
+    domain = sp.Intersection(support, event_set, evaluate=False)
+    if kind == "continuous":
+        density_expr, variable = _continuous_reduction(observable, rv, support)
+    else:
+        observed, density_expr, variable = _discrete_components(observable, rv)
+        density_expr = _restrict_piecewise_to_support(density_expr, support, variable)
+        density_expr *= observed
+    parts = _intersection_parts(domain)
+    # Keep symbolic Boolean expansion bounded before doing any integrations.
+    cells = list(islice(_event_cells(parts), 17))
+    if len(cells) > 16:
+        raise NotImplementedError("Boolean event has too many overlapping regions")
+    reductions = []
+    for coefficient, cell in cells:
+        reduction, cell_domain = _event_cell_reduction(
+            density_expr, variable, cell, assumptions, kind
+        )
+        reductions.append(coefficient * reduction)
+    if len(cells) == 1 and cell_domain is not None:
+        domain = cell_domain
+    return sp.Add(*reductions), variable, domain
+
+
+def _rational_integral_obstruction(integral, assumptions):
+    """Return unresolved or signed divergence when a real rational pole is possible."""
+    if len(integral.limits) != 1 or len(integral.limits[0]) != 3:
+        return False, None
+    variable, lower, upper = integral.limits[0]
+    if lower == upper:
+        return True, sp.S.Zero
+    poles = real_rational_poles(
+        integral.function, variable, lower, upper, assumptions=assumptions
+    )
+    if poles is False:
+        if not integral.function.is_rational_function(variable):
+            return _weighted_real_pole(integral, assumptions)
+        return False, None
+    if poles is not True or _decide(upper > lower, assumptions) is not True:
+        return True, None
+    # At any nonremovable rational pole, a fixed sign gives a divergent
+    # one-sided integral of that sign. A signed principal value is irrelevant.
+    local = sp.Dummy("real_integration_variable", real=True)
+    integrand = integral.function.xreplace({variable: local})
+    if integrand.is_nonnegative is True:
+        return True, sp.oo
+    if integrand.is_nonpositive is True:
+        return True, -sp.oo
+    try:
+        factors = sp.Mul.make_args(sp.factor(integrand))
+    except SYMBOLIC_ERRORS:
+        return True, None
+    sign = 1
+    for factor in factors:
+        base, exponent = factor.as_base_exp()
+        if factor.is_nonnegative is True or (
+            base.is_real is True and exponent.is_even is True
+        ):
+            continue
+        if factor.is_nonpositive is True:
+            sign = -sign
+        else:
+            return True, None
+    return True, sign * sp.oo
+
+
+def _weighted_real_pole(integral, assumptions):
+    """Inspect low-degree real poles multiplied by smooth positive weights."""
+    from ._polynomial_bounds import bounded_degree
+    from .attained_ray_germs import ray_leading_term
+
+    variable, lower, upper = integral.limits[0]
+    body = integral.function
+    if sp.count_ops(body) > 55 or _decide(upper > lower, assumptions) is not True:
+        return False, None
+    h = sp.Dummy("statistical_pole_distance", positive=True)
+    roots = set()
+    for factor in body.atoms(sp.Pow):
+        if (
+            not factor.base.has(variable)
+            or factor.exp.is_Rational is not True
+            or factor.exp > -1
+            or bounded_degree(factor.base, (variable,), 2) is None
+        ):
+            continue
+        roots.update(
+            root for root in sp.roots(factor.base, variable) if root.is_real is True
+        )
+    for root in roots:
+        if _decide(sp.And(lower <= root, root <= upper), assumptions) is not True:
+            continue
+        signs = set()
+        for side, admitted in ((-1, lower < root), (1, root < upper)):
+            if _decide(admitted, assumptions) is True:
+                lead = ray_leading_term(body.subs(variable, root + side * h), h)
+                if lead is not None and lead[1] <= -1:
+                    signs.add(sp.sign(lead[0]))
+        if not signs:
+            continue
+        support = sp.And(
+            assumptions,
+            _support_assumptions(sp.Interval.open(lower, upper), variable),
+        )
+        if len(signs) == 1 and signs <= {-1, 1}:
+            sign = next(iter(signs))
+            signed_body = sign * body
+            if (
+                all(
+                    factor.is_nonnegative is True
+                    or bounded_ask(sp.Q.nonnegative(factor), support) is True
+                    or (
+                        factor.is_Pow
+                        and factor.exp.is_real is True
+                        and bounded_ask(sp.Q.positive(factor.base), support) is True
+                    )
+                    for factor in sp.Mul.make_args(signed_body)
+                )
+                or bounded_ask(sp.Q.nonnegative(signed_body), support) is True
+            ):
+                return True, sign * sp.oo
+        # A pole of uncertain sign or opposing one-sided poles cannot use a
+        # principal-value cancellation from the general integrator.
+        return True, None
+    return False, None
+
+
+def _defined_extended_value(value):
+    """Keep only well-defined infinities, including explicit branch values."""
+    if value.has(sp.nan, sp.zoo):
+        return False
+    if isinstance(value, sp.Piecewise):
+        return all(_defined_extended_value(branch.expr) for branch in value.args)
+    return value in (sp.oo, -sp.oo) or not value.has(sp.oo, -sp.oo)
+
+
+def _evaluate_reduction(
+    reduction: sp.Expr, *, assumptions: sp.Basic = sp.S.true
+) -> sp.Expr | None:
     if not reduction.has(sp.Integral, sp.Sum):
-        return sp.sympify(reduction)
+        return sp.sympify(reduction) if _defined_extended_value(reduction) else None
+    replacements = {}
+    for integral in reduction.atoms(sp.Integral):
+        obstructed, value = _rational_integral_obstruction(integral, assumptions)
+        if obstructed:
+            if value is None:
+                return None
+            replacements[integral] = value
+    reduction = reduction.xreplace(replacements)
+    if not reduction.has(sp.Integral, sp.Sum):
+        return reduction if _defined_extended_value(reduction) else None
     try:
         value = reduction.doit()
     except SYMBOLIC_ERRORS:
         return None
-    if value == reduction or value.has(sp.Integral, sp.Sum):
+    if (
+        value == reduction
+        or value.has(sp.Integral, sp.Sum)
+        or not _defined_extended_value(value)
+    ):
         return None
     return sp.sympify(value)
+
+
+def _evaluate_probability(reduction, rv, assumptions):
+    distribution = rv.pspace.distribution
+    has_integral = reduction.has(sp.Integral)
+    if has_integral and isinstance(distribution, NormalDistribution):
+        mean, sigma = distribution.args
+
+        def normal_mass(integrand, limits):
+            _, lower, upper = limits
+            a = (lower - mean) / (sp.sqrt(2) * sigma)
+            b = (upper - mean) / (sp.sqrt(2) * sigma)
+            # Select the side whose erfc values are small to avoid cancellation.
+            if upper is sp.oo or _decide(a >= 0, assumptions) is True:
+                return (sp.erfc(a) - sp.erfc(b)) / 2
+            return (sp.erfc(-b) - sp.erfc(-a)) / 2
+
+        reduction = reduction.replace(sp.Integral, normal_mass)
+    elif has_integral and isinstance(distribution, ExponentialDistribution):
+        (rate,) = distribution.args
+
+        def exponential_mass(integrand, limits):
+            _, lower, upper = limits
+            if rate.has(sp.Float) and upper is not sp.oo:
+                gap = rate * (upper - lower)
+                if (0 <= gap) is sp.S.true and (gap < 1) is sp.S.true:
+                    # Subtracting rounded exponentials can erase a narrow interval.
+                    return 2 * sp.exp(-rate * lower - gap / 2) * sp.sinh(gap / 2)
+            return sp.exp(-rate * lower) - sp.exp(-rate * upper)
+
+        reduction = reduction.replace(sp.Integral, exponential_mass)
+    value = _evaluate_reduction(reduction, assumptions=assumptions)
+    if value is None or value.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+        return None
+    return value
+
+
+def _positive_probability(value, assumptions):
+    if _decide(value > 0, assumptions) is True:
+        return True
+    factors = sp.Mul.make_args(value)
+    if len(factors) == 2 and any(
+        factor.func is sp.erfc
+        and factor.args[0].is_real is True
+        and factor.args[0].is_finite is True
+        and _decide(value / factor > 0, assumptions) is True
+        for factor in factors
+    ):
+        return True
+    if value.is_Add and len(value.args) == 2:
+        first, second = value.args
+        if first.could_extract_minus_sign():
+            first, second = second, first
+        if first.is_positive and second.is_negative:
+            return _decide(sp.log(first) > sp.log(-second), assumptions) is True
+    return False
+
+
+def _conditioning_reduction(event_set, rv, kind, assumptions):
+    """Return the denominator integral/PMF, exact value, and proved positive mass."""
+    reduction, variable, domain = _event_measure_reduction(
+        event_set, rv, kind, assumptions
+    )
+    value = _evaluate_probability(reduction, rv, assumptions)
+    positive = value is not None and _positive_probability(value, assumptions)
+    if (
+        not positive
+        and isinstance(domain, sp.Interval)
+        and isinstance(reduction, sp.Integral)
+    ):
+        law = rv.pspace.distribution
+        if isinstance(law, (NormalDistribution, ExponentialDistribution)):
+            # On the interior of these laws' support the density is strictly
+            # positive, including when the mass formula is exponentially tiny.
+            scale_or_rate = law.args[-1]
+            positive = (
+                _decide(scale_or_rate > 0, assumptions) is True
+                and _decide(domain.end > domain.start, assumptions) is True
+            )
+    return reduction, variable, domain, value, positive
+
+
+def _gaussian_tail_component(reduction, rv, parameter, point, terms, assumptions):
+    """Expand a remote Gaussian half-line with the Mills integration-by-parts bound."""
+    law = rv.pspace.distribution
+    if not isinstance(law, NormalDistribution) or not isinstance(
+        reduction, sp.Integral
+    ):
+        return None
+    variable, lower, upper = reduction.limits[0]
+    pdf, coordinate = _continuous_reduction(sp.S.One, rv, _support(rv))
+    if pdf.xreplace({coordinate: variable}) != reduction.function:
+        # The ratio numerator may include an observable, not just the density.
+        return None
+    mean, sigma = law.args
+    if _decide(sigma > 0, assumptions) is not True:
+        return None
+    if upper is sp.oo and lower is not -sp.oo:
+        z = (lower - mean) / sigma
+    elif lower is -sp.oo and upper is not sp.oo:
+        z = (mean - upper) / sigma
+    else:
+        return None
+    if bounded_limit(z, parameter, point) is not sp.oo:
+        return None
+    density_at_z = sp.exp(-(z**2) / 2) / sp.sqrt(2 * sp.pi)
+    expression = density_at_z * sp.Add(
+        *((-1) ** j * sp.factorial2(2 * j - 1) / z ** (2 * j + 1) for j in range(terms))
+    )
+    remainder = Remainder.big_o(
+        density_at_z / z ** (2 * terms + 1),
+        parameter,
+        point,
+        source="Gaussian Mills expansion by repeated integration by parts",
+    )
+    # Keep the analytic tail scale intact until the quotient has been formed.
+    return StatisticalResult(
+        expression,
+        parameter,
+        point,
+        "gaussian-mills",
+        "CERTIFIED",
+        reduction=reduction,
+        integration_variable=variable,
+        domain=sp.Interval(lower, upper),
+        remainder=remainder,
+        error_bound=FiniteErrorBound(
+            parameter,
+            point,
+            density_at_z / z ** (2 * terms + 1),
+            sp.factorial2(2 * terms - 1),
+            sp.S.One if point is sp.oo else sp.S.NegativeOne,
+            conditions=tuple(dict.fromkeys((*sp.And.make_args(assumptions), z > 0))),
+        ),
+    )
+
+
+def _window_result(
+    observable, rv, reduction, domain, parameter, point, terms, assumptions
+):
+    lattice_sum = reduction
+    if (
+        isinstance(reduction, sp.Piecewise)
+        and len(reduction.args) == 2
+        and reduction.args[0].expr == 0
+        and reduction.args[1].cond is sp.true
+    ):
+        # The Poisson cutoff proves that the rounded range is nonempty.
+        lattice_sum = reduction.args[1].expr
+    if isinstance(lattice_sum, sp.Sum) and len(lattice_sum.limits) == 1:
+        variable, lower, upper = lattice_sum.limits[0]
+        lattice = poisson_window(observable, rv, lower, upper, parameter, point, terms)
+        if lattice is None:
+            return None
+        expression, error, cutoff = lattice
+        conditions = () if assumptions is sp.true else (assumptions,)
+        return StatisticalResult(
+            expression,
+            parameter,
+            point,
+            "poisson-window-stirling",
+            "CERTIFIED",
+            reduction=reduction,
+            integration_variable=variable,
+            domain=domain,
+            conditions=conditions,
+            remainder=Remainder.big_o(
+                error,
+                parameter,
+                point,
+                source="sum of positive-real log-factorial bounds",
+            ),
+            error_bound=FiniteErrorBound(
+                parameter, point, error, sp.S.One, cutoff, conditions=conditions
+            ),
+        )
+    if not isinstance(reduction, sp.Integral):
+        return None
+    expanded = shrinking_window(
+        observable, rv, reduction, domain, parameter, point, terms, assumptions
+    )
+    if expanded is None:
+        return None
+    if expanded.error == 0:
+        status = "EXACT"
+        remainder = Remainder.exact_zero(parameter, point)
+    else:
+        status = "CERTIFIED"
+        remainder = Remainder.big_o(
+            expanded.order_scale,
+            parameter,
+            point,
+            source="uniform Taylor bound on a scalar window",
+        )
+    try:
+        series = transseries_from_expression(
+            expanded.expression,
+            parameter,
+            point=point,
+            remainder=remainder,
+            complete=remainder.is_exact,
+        )
+    except (TypeError, ValueError, NotImplementedError):
+        series = None
+    return StatisticalResult(
+        expanded.expression,
+        parameter,
+        point,
+        "shrinking-window-taylor",
+        status,
+        series,
+        reduction=reduction,
+        integration_variable=expanded.coordinate,
+        domain=domain,
+        transformation=(reduction.variables[0], expanded.substitution),
+        remainder=remainder,
+        conditions=() if assumptions is sp.true else (assumptions,),
+        error_bound=FiniteErrorBound(
+            parameter,
+            point,
+            expanded.error,
+            sp.S.One,
+            sp.S.One if point is sp.oo else sp.S.NegativeOne,
+            conditions=() if assumptions is sp.true else (assumptions,),
+        ),
+    )
+
+
+def _conditional_component(
+    reduction,
+    value,
+    observable,
+    rv,
+    domain,
+    parameter,
+    point,
+    terms,
+    method,
+    assumptions,
+):
+    if method == "series":
+        window = _window_result(
+            observable, rv, reduction, domain, parameter, point, terms, assumptions
+        )
+        if window is not None:
+            return window
+    if isinstance(reduction, sp.Integral) and isinstance(domain, sp.Interval):
+        if observable == 1:
+            gaussian = _gaussian_tail_component(
+                reduction, rv, parameter, point, terms, assumptions
+            )
+            if gaussian is not None:
+                return gaussian
+        if value is None or method == "laplace":
+            result = _continuous_statistical_route(
+                observable,
+                rv,
+                domain,
+                parameter,
+                point,
+                terms,
+                prefer_laplace=True,
+                allow_exact_special=False,
+                assumptions=assumptions,
+            )
+            if result.status == "CERTIFIED":
+                return result
+    if value is not None:
+        return StatisticalResult(
+            value,
+            parameter,
+            point,
+            "conditional-component",
+            "EXACT",
+            reduction=reduction,
+        )
+    if isinstance(reduction, sp.Sum) and len(reduction.limits) == 1:
+        from .sums import _sum_impl
+
+        variable, lower, upper = reduction.limits[0]
+        result = _sum_impl(
+            reduction.function,
+            variable,
+            lower,
+            upper,
+            parameter=parameter,
+            point=point,
+            terms=terms,
+            method=method if method in SUM_METHODS else "auto",
+            normalization=None,
+            assumptions=assumptions,
+        )
+        if result.status in ("EXACT", "CERTIFIED"):
+            return StatisticalResult(
+                result.expression,
+                parameter,
+                point,
+                result.method,
+                result.status,
+                reduction=reduction,
+                domain=domain,
+                remainder=result.remainder,
+                conditions=result.conditions,
+            )
+    return None
+
+
+def _conditional_ratio(
+    *,
+    numerator,
+    numerator_value,
+    variable,
+    domain,
+    denominator,
+    observable,
+    rv,
+    parameter,
+    point,
+    terms,
+    method,
+    assumptions,
+    floats,
+    label,
+):
+    """Reduce conditioning by exact division or a certified asymptotic quotient."""
+    den_reduction, _, den_domain, den_value, positive = denominator
+    if not positive:
+        return None
+    conditions = () if assumptions is sp.true else sp.And.make_args(assumptions)
+    exact_ratio = (
+        sp.simplify(numerator_value / den_value)
+        if numerator_value is not None and den_value is not None
+        else None
+    )
+    wants_expansion = method not in {"exact", "density", "pmf"} and (
+        method != "auto" or exact_ratio is None or exact_ratio.has(sp.erfc, sp.erf)
+    )
+    if wants_expansion:
+        top = _conditional_component(
+            numerator,
+            numerator_value,
+            observable,
+            rv,
+            domain,
+            parameter,
+            point,
+            terms,
+            method,
+            assumptions,
+        )
+        bottom = _conditional_component(
+            den_reduction,
+            den_value,
+            sp.S.One,
+            rv,
+            den_domain,
+            parameter,
+            point,
+            terms,
+            method,
+            assumptions,
+        )
+        if (
+            top is not None
+            and bottom is not None
+            and (top.status, bottom.status) != ("EXACT", "EXACT")
+        ):
+            top_error = top.remainder or Remainder.unknown(parameter, point)
+            bottom_error = bottom.remainder or Remainder.unknown(parameter, point)
+            value, remainder = divide_expansions(
+                top.expression, bottom.expression, top_error, bottom_error, assumptions
+            )
+            if remainder.is_certified and not value.has(sp.nan, sp.zoo):
+                # Expand the quotient only after common scales have cancelled.
+                nominal = value
+                short, omitted = expansion_candidate(
+                    value, parameter, point, max(2, terms), assumptions
+                )
+                if omitted.is_certified:
+                    value, remainder = short, sum_error(remainder, omitted)
+                bound = ratio_error_bound(
+                    bottom.expression,
+                    nominal,
+                    top.error_bound,
+                    bottom.error_bound,
+                    exact_top=top_error.is_exact,
+                    exact_bottom=bottom_error.is_exact,
+                )
+                if bound is not None:
+                    bound = bound.include_defect(nominal - value)
+                result = _result_from_expression(
+                    value,
+                    parameter,
+                    point,
+                    terms,
+                    method=label + "-ratio",
+                    status="EXACT" if remainder.is_exact else "CERTIFIED",
+                    reduction=numerator / den_reduction,
+                    integration_variable=variable,
+                    domain=domain,
+                    conditions=tuple(
+                        dict.fromkeys(
+                            (*conditions, *top.conditions, *bottom.conditions)
+                        )
+                    ),
+                    remainder=remainder,
+                )
+                if bound is not None:
+                    bound = bound.include_defect(value - result.expression)
+                return _with_probability_precision(
+                    replace(result, sources=(top, bottom), error_bound=bound), floats
+                )
+    if exact_ratio is None or exact_ratio.has(sp.nan, sp.zoo):
+        return None
+    return _result_from_expression(
+        _probability_precision(exact_ratio, floats),
+        parameter,
+        point,
+        terms,
+        method=label,
+        status="EXACT",
+        reduction=numerator / den_reduction,
+        integration_variable=variable,
+        domain=domain,
+        conditions=conditions,
+    )
+
+
+def _lift_event_bounds(event, rv):
+    floats = event.xreplace({rv: rv.symbol}).atoms(sp.Float)
+    return event.xreplace({rv: rv, **{value: sp.Rational(value) for value in floats}})
+
+
+def _conditional_expectation(
+    expr, condition, rv, parameter, point, terms, method, assumptions
+):
+    """Compute a one-law conditional expectation only after proving positive mass."""
+    symbols = _random_symbols(sp.Tuple(expr, condition))
+    if rv is None and len(symbols) == 1:
+        rv = symbols[0]
+    conditions = () if assumptions is sp.S.true else sp.And.make_args(assumptions)
+    reduction = variable = domain = None
+    if rv is not None and all(symbol == rv for symbol in symbols):
+        try:
+            kind = _probability_space_kind(rv)
+            _validate_route_method(method, kind)
+            event_set = _event_domain(
+                _lift_event_bounds(condition, rv), rv, assumptions
+            )
+            if event_set is not None:
+                denominator = _conditioning_reduction(event_set, rv, kind, assumptions)
+                if denominator[-1]:
+                    numerator, variable, domain = _event_measure_reduction(
+                        event_set, rv, kind, assumptions, observable=expr
+                    )
+                    reduction = numerator / denominator[0]
+                    numerator_value = _evaluate_reduction(
+                        numerator, assumptions=assumptions
+                    )
+                    result = _conditional_ratio(
+                        numerator=numerator,
+                        numerator_value=numerator_value,
+                        variable=variable,
+                        domain=domain,
+                        denominator=denominator,
+                        observable=expr,
+                        rv=rv,
+                        parameter=parameter,
+                        point=point,
+                        terms=terms,
+                        method=method,
+                        assumptions=assumptions,
+                        floats=sp.Tuple(expr, condition, rv).atoms(sp.Float),
+                        label="conditional-expectation",
+                    )
+                    if result is not None:
+                        return result
+        except NotImplementedError:
+            pass
+    return StatisticalResult(
+        E(expr, condition=condition, evaluate=False)
+        if reduction is None
+        else reduction,
+        parameter,
+        point,
+        "conditional-expectation",
+        "UNKNOWN",
+        reduction=reduction,
+        integration_variable=variable,
+        domain=domain,
+        conditions=conditions,
+    )
+
+
+def _probability_precision(value, floats):
+    if not floats:
+        return value
+    bits = max(number._prec for number in floats)
+    if value.is_number and value.is_finite:
+        return (
+            sp.Float(0, precision=bits)
+            if value.is_zero
+            else value.evalf(prec_to_dps(bits))
+        )
+    if not value.has(sp.Float):
+        # A binary endpoint may have been lifted to inspect lattice membership.
+        # Keep the coefficient inexact without rounding symbolic bounds again.
+        return sp.Float(1, precision=bits) * value
+    return value
+
+
+def _with_probability_precision(result, floats):
+    """Include any rounding of an asymptotic prefix in its error certificate."""
+    expression = _probability_precision(result.expression, floats)
+    if expression == result.expression:
+        return result
+
+    # Interpret the emitted Float bits exactly when measuring the rounding
+    # defect. Subtracting in float arithmetic can round the defect to zero.
+    def lift(value):
+        return value.xreplace(
+            {number: sp.Rational(number) for number in value.atoms(sp.Float)}
+        )
+
+    defect = lift(result.expression) - lift(expression)
+    bound = result.error_bound
+    if bound is not None:
+        bound = bound.include_defect(defect)
+    remainder = result.remainder
+    if remainder is not None and not remainder.is_exact and defect != 0:
+        remainder = sum_error(
+            remainder,
+            Remainder.big_o(
+                sp.Abs(defect),
+                result.parameter,
+                result.point,
+                exact_expression=defect,
+                source="inexact prefix coefficient rounding",
+            ),
+        )
+    return replace(
+        result,
+        expression=expression,
+        error_bound=bound,
+        remainder=remainder,
+        series=None if defect != 0 else result.series,
+    )
 
 
 def _leading_boundary_scale(
@@ -755,19 +1699,37 @@ def _interior_domain_assumptions(domain: sp.Interval, variable: sp.Symbol) -> sp
     return sp.And(*pieces) if pieces else sp.S.true
 
 
-def _stationary_points(phase: sp.Expr, variable: sp.Symbol) -> tuple[sp.Expr, ...]:
+def _polynomial_stationary_points(phase, variable):
+    """Enumerate all algebraic stationary points, or report incompleteness."""
     derivative = sp.simplify(analytic_powsimp(sp.diff(phase, variable)))
     try:
         poly = sp.Poly(derivative, variable)
     except sp.PolynomialError:
         poly = None
-    if poly is not None and poly.degree() <= 8 and sp.count_ops(derivative) <= 80:
+    if (
+        poly is not None
+        and not poly.is_zero
+        and poly.degree() <= 8
+        and sp.count_ops(derivative) <= 80
+    ):
         try:
             roots = sp.roots(poly.as_expr(), variable)
         except (sp.PolynomialError, ValueError, NotImplementedError):
             roots = {}
-        if roots and sum(roots.values()) == poly.degree():
+        if sum(roots.values()) == poly.degree():
             return tuple(sorted(roots, key=sp.default_sort_key))
+        try:
+            return tuple(dict.fromkeys(poly.real_roots()))
+        except SYMBOLIC_ERRORS:
+            pass
+    return None
+
+
+def _stationary_points(phase: sp.Expr, variable: sp.Symbol) -> tuple[sp.Expr, ...]:
+    roots = _polynomial_stationary_points(phase, variable)
+    if roots is not None:
+        return roots
+    derivative = sp.simplify(analytic_powsimp(sp.diff(phase, variable)))
     solved = bounded_solve_one(sp.Eq(derivative, 0), variable, allow_general=True)
     return tuple(solved or ())
 
@@ -1010,6 +1972,7 @@ def _polynomial_global_laplace_certificate(
     dominant: list[tuple[str, sp.Expr, sp.Expr]],
     terms: int,
     expression: sp.Expr,
+    roots: tuple[sp.Expr, ...] | None,
 ) -> LaplaceRemainderCertificate:
     """Certify a narrow but useful real-polynomial Laplace theorem class."""
 
@@ -1029,13 +1992,10 @@ def _polynomial_global_laplace_certificate(
             None,
             "phase is not a polynomial in the integration variable",
         )
-    if parameter in amplitude.free_symbols:
-        amp_for_test = amplitude.as_independent(parameter, as_Add=False)[1]
-    else:
-        amp_for_test = amplitude
-    if not (
-        amp_for_test.is_polynomial(variable)
-        or variable not in amp_for_test.free_symbols
+    if (
+        roots is None
+        or amplitude.has(parameter)
+        or not amplitude.is_polynomial(variable)
     ):
         return LaplaceRemainderCertificate(
             False,
@@ -1048,9 +2008,8 @@ def _polynomial_global_laplace_certificate(
             dominant[0][2] if dominant else None,
             False,
             None,
-            "amplitude is not polynomial/constant in the local variable",
+            "complete critical points and a parameter-independent polynomial amplitude are required",
         )
-    roots = _stationary_points(phase, variable)
     stationary = []
     for root in roots:
         if root.is_real is False:
@@ -1199,22 +2158,21 @@ def airy_uniform_saddle_asymptotic(
     ``phase_x = phase_xx = 0`` while ``phase_xxx`` and ``phase_xmu`` are real
     and nonzero.  With ``mu-mu0 = O(parameter**(-2/3))`` two simple stationary
     points coalesce and the local integral is uniformly represented by an Airy
-    function.  The implementation returns only the leading CFU
-    term; higher ``terms`` are reserved for later Airy/Airy-prime transport.
+    function. The general local route returns the leading CFU term.
+    With ``terms=2``, a full real cubic phase and affine amplitude use
+    exact Airy and Airy-prime moments.
 
     The full real line is required because the normalization uses the standard
     oscillatory identity
 
         integral exp(I*(t**3/3 + z*t)) dt = 2*pi*Ai(z).
 
-    The result is FORMAL: local cubic reduction alone does not certify contour
-    deformation, remote saddle dominance, or tail cancellation.
+    The local leading-term route is formal. The exact cubic route verifies
+    the global phase and uses the convergent full-line oscillatory moments.
     """
 
-    if terms != 1:
-        raise NotImplementedError(
-            "the current Airy uniform saddle implementation provides the leading term only"
-        )
+    if terms not in (1, 2):
+        raise ValueError("the Airy saddle expansion admits one or two terms")
     if not isinstance(domain, sp.Interval):
         domain = sp.Interval(*domain)
     if domain.start is not -sp.oo or domain.end is not sp.oo:
@@ -1260,6 +2218,12 @@ def airy_uniform_saddle_asymptotic(
         raise NotImplementedError(
             "control parameter must unfold the stationary equation linearly"
         )
+
+    if terms == 2:
+        from .uniform_transitions import cubic_saddle_transition
+
+        record_symbolic_event("stat_coalescing_saddles")
+        return cubic_saddle_transition(phase, amplitude, variable, parameter=parameter)
 
     # phase = phase0 + a*y**3/3 + b*(mu-mu0)*y + ...,
     # where a = phase_xxx/2.  The canonical scaling t=(p*|a|)^(1/3)y
@@ -1314,6 +2278,7 @@ def coalescing_saddle_asymptotic(
     transition_symbol: sp.Symbol | None = None,
     terms: int = 2,
     assumptions: sp.Expr = sp.S.true,
+    transition_bound: sp.Expr | None = None,
 ) -> StatisticalResult:
     """Uniform quartic transition for a symmetric pair of coalescing minima.
 
@@ -1321,7 +2286,9 @@ def coalescing_saddle_asymptotic(
     coalescence, the first three x-derivatives vanish, the fourth derivative is
     positive, and the control parameter enters the quadratic term.  It uses
     ``x=x0+p^-1/4*u`` and ``mu=mu0+tau*p^-1/2`` and retains the resulting
-    canonical quartic profile integrals.  This is uniform for bounded ``tau``.
+    canonical quartic profile integrals. Supply a positive
+    ``transition_bound`` for a global error bound on the supported polynomial
+    family with ``abs(tau) <= transition_bound``.
     """
 
     if not isinstance(domain, sp.Interval):
@@ -1337,7 +2304,7 @@ def coalescing_saddle_asymptotic(
     )
     if extracted is None:
         raise NotImplementedError("coalescing saddle requires Laplace exponential form")
-    prefactor, amplitude, phase, _truncated_amplitude = extracted
+    prefactor, amplitude, phase, truncated_amplitude = extracted
     at = {variable: location, control_parameter: coalescence_value}
     derivs = [
         analytic_powsimp(sp.diff(phase, variable, j).subs(at)) for j in range(1, 5)
@@ -1353,6 +2320,72 @@ def coalescing_saddle_asymptotic(
         raise NotImplementedError(
             "control parameter does not unfold the quadratic saddle term"
         )
+    if transition_bound is not None:
+        from .uniform_transitions import quartic_saddle_transition
+
+        if truncated_amplitude or not phase.is_polynomial(variable):
+            raise NotImplementedError(
+                "a certified quartic chart requires a polynomial phase and untruncated amplitude"
+            )
+        y = sp.Dummy("displacement", real=True)
+        chart = sp.Poly(phase.subs(variable, location + y), y)
+        q = sp.Dummy("control_displacement", real=True)
+        shift = control_parameter - coalescence_value
+        phase_at_center = chart.nth(0)
+        if (
+            sp.simplify(chart.nth(2) - mixed * shift) != 0
+            or chart.nth(1) != 0
+            or chart.nth(3) != 0
+            or phase_at_center.is_finite is not True
+            or phase_at_center.is_real is not True
+        ):
+            raise NotImplementedError(
+                "the global phase does not have the supported quartic unfolding"
+            )
+        extra = sp.Add(
+            *(
+                coeff * (variable - location) ** degree
+                for (degree,), coeff in chart.terms()
+                if degree > 4
+            )
+        )
+        result = quartic_saddle_transition(
+            (prefactor * amplitude).subs(control_parameter, q + coalescence_value),
+            variable,
+            parameter=parameter,
+            quadratic_control=q,
+            quartic=chart.nth(4).subs(control_parameter, q + coalescence_value),
+            quadratic_scale=mixed,
+            location=location,
+            higher_phase=extra.subs(control_parameter, q + coalescence_value),
+            transition_bound=transition_bound,
+            terms=terms,
+        )
+        substitution = {q: shift}
+        outside = sp.exp(-parameter * phase_at_center)
+        conditions = tuple(
+            condition.xreplace(substitution) for condition in result.conditions
+        )
+        bound = result.error_bound
+        if bound is not None:
+            bound = replace(bound, scale=bound.scale * outside, conditions=conditions)
+        remainder = result.remainder
+        if remainder is not None and remainder.scale is not None:
+            remainder = replace(remainder, scale=remainder.scale * outside)
+        record_symbolic_event("stat_coalescing_saddles")
+        floats = sp.Tuple(integrand, shift, transition_bound).atoms(sp.Float)
+        return replace(
+            result,
+            expression=_probability_precision(
+                outside * result.expression.xreplace(substitution), floats
+            ),
+            status="FORMAL" if floats else result.status,
+            reduction=sp.Integral(integrand, (variable, domain.start, domain.end)),
+            conditions=conditions,
+            error_bound=None if floats else bound,
+            remainder=None if floats else remainder,
+        )
+
     eps = sp.Dummy("eps", positive=True)
     u = sp.Dummy("u", real=True)
     substitutions = {
@@ -1444,8 +2477,20 @@ def laplace_asymptotic_integral(
         raise ValueError("terms must be positive")
     if not isinstance(variable, sp.Symbol) or not isinstance(parameter, sp.Symbol):
         raise TypeError("variable and parameter must be symbols")
+    if variable == parameter:
+        raise ValueError("the Laplace parameter cannot be an integration variable")
+    if (
+        assumptions is sp.false
+        or parameter.is_nonpositive
+        or parameter.is_real is False
+    ):
+        raise ValueError("the Laplace parameter must admit a positive real limit")
     if not isinstance(domain, sp.Interval):
         domain = sp.Interval(*domain)
+    if domain.has(parameter):
+        raise NotImplementedError(
+            "normalise moving integration bounds before Laplace expansion"
+        )
     extracted = _extracted_form
     if extracted is None:
         extracted = _extract_laplace_form(integrand, variable, parameter, terms=terms)
@@ -1464,7 +2509,13 @@ def laplace_asymptotic_integral(
     phase = analytic_powsimp(sp.expand(power_expand_exact(phase, interior_assumptions)))
 
     derivative = sp.simplify(analytic_powsimp(sp.diff(phase, variable)))
-    stationary = _stationary_points(phase, variable)
+    complete_roots = _polynomial_stationary_points(phase, variable)
+    if complete_roots is None:
+        stationary = (
+            bounded_solve_one(sp.Eq(derivative, 0), variable, allow_general=True) or ()
+        )
+    else:
+        stationary = complete_roots
     local_candidates: list[tuple[str, sp.Expr, sp.Expr]] = []
     for candidate in stationary:
         if _contains(domain, candidate) is not True:
@@ -1631,6 +2682,7 @@ def laplace_asymptotic_integral(
             dominant,
             terms,
             expression,
+            complete_roots,
         )
         if certify and not truncated_amplitude and real_laplace_problem
         else None
@@ -1646,7 +2698,7 @@ def laplace_asymptotic_integral(
         reduction=sp.Integral(integrand, (variable, domain.start, domain.end)),
         integration_variable=variable,
         domain=domain,
-        conditions=tuple(conditions),
+        conditions=tuple(dict.fromkeys((*conditions, *sp.And.make_args(assumptions)))),
         remainder=certificate.remainder if certified else None,
         certificate=certificate,
     )
@@ -1665,6 +2717,7 @@ class _ContinuousStatProblem:
     reduction_integrand: sp.Expr
     variable: sp.Symbol
     reduction: sp.Expr
+    assumptions: sp.Basic
 
 
 def _continuous_route_construct(
@@ -1673,7 +2726,7 @@ def _continuous_route_construct(
     if route == "exact-density":
         if p.prefer_laplace:
             return None
-        exact = _evaluate_reduction(p.reduction)
+        exact = _evaluate_reduction(p.reduction, assumptions=p.assumptions)
         if exact is None:
             return None
         usable = _finite_asymptotic_series(
@@ -1790,10 +2843,36 @@ def _continuous_statistical_route(
     *,
     prefer_laplace: bool,
     allow_exact_special: bool,
+    assumptions: sp.Basic = sp.S.true,
 ) -> StatisticalResult:
     """Dispatch a continuous statistical reduction through the theorem registry."""
     reduction_integrand, variable = _continuous_reduction(observable, rv, domain)
     reduction = _set_integral(reduction_integrand, variable, domain)
+    if isinstance(reduction, sp.Integral):
+        obstructed, value = _rational_integral_obstruction(reduction, assumptions)
+        if obstructed:
+            if value is None:
+                return StatisticalResult(
+                    reduction,
+                    parameter,
+                    point,
+                    "density-reduction",
+                    "UNKNOWN",
+                    reduction=reduction,
+                    integration_variable=variable,
+                    domain=domain,
+                )
+            return _result_from_expression(
+                value,
+                parameter,
+                point,
+                terms,
+                method="density-improper-integral",
+                status="EXACT",
+                reduction=reduction,
+                integration_variable=variable,
+                domain=domain,
+            )
     problem = _ContinuousStatProblem(
         observable,
         rv,
@@ -1806,6 +2885,7 @@ def _continuous_statistical_route(
         reduction_integrand,
         variable,
         reduction,
+        assumptions,
     )
     context = AsymptoticContext(parameter, point=point)
     for decision in _CONTINUOUS_ROUTES.candidates(problem, context=context):
@@ -1834,13 +2914,18 @@ def _discrete_statistical_route(
     terms: int,
     *,
     sum_method: str = "auto",
+    assumptions=sp.true,
 ) -> StatisticalResult:
     """Dispatch one discrete expectation or probability to exact, sum, Stirling, or lattice-saddle machinery."""
     observed, pmf, variable = _discrete_components(observable, rv)
     pmf = _restrict_piecewise_to_support(pmf, domain, variable)
     summand = analytic_powsimp(observed * pmf)
     reduction = _set_sum(summand, variable, domain)
-    exact = _evaluate_reduction(reduction)
+    exact = (
+        _evaluate_reduction(reduction, assumptions=assumptions)
+        if sum_method in {"auto", "exact", "pmf"}
+        else None
+    )
     if exact is not None and sum_method in {"auto", "exact", "pmf"}:
         return _result_from_expression(
             exact,
@@ -1865,7 +2950,9 @@ def _discrete_statistical_route(
         ):
             from .stirling import normalize_positive_pmf
 
-            support_assumptions = _support_assumptions(domain, variable)
+            support_assumptions = sp.And(
+                assumptions, _support_assumptions(domain, variable)
+            )
             try:
                 normalization = normalize_positive_pmf(
                     pmf,
@@ -1908,35 +2995,22 @@ def _discrete_statistical_route(
                     except (ValueError, TypeError, NotImplementedError):
                         lattice_tail = None
                     if lattice_tail is not None:
-                        series = _finite_asymptotic_series(
+                        record_symbolic_event("binomial_tail_routes")
+                        result = _result_from_expression(
                             lattice_tail.expression,
                             parameter,
                             point,
                             terms,
-                            complete=False,
+                            method=f"pmf/stirling+binomial-lattice-{lattice_tail.side}-endpoint",
+                            status="CERTIFIED",
+                            reduction=reduction,
+                            integration_variable=variable,
+                            domain=domain,
+                            conditions=lattice_tail.conditions,
+                            remainder=lattice_tail.remainder,
+                            certificate=lattice_tail.certificate,
                         )
-                        expression = (
-                            series.truncate()
-                            if series is not None
-                            else lattice_tail.expression
-                        )
-                        record_symbolic_event("binomial_tail_routes")
-                        return StatisticalResult(
-                            expression,
-                            parameter,
-                            point,
-                            f"pmf/stirling+binomial-lattice-{lattice_tail.side}-endpoint",
-                            "CERTIFIED",
-                            series,
-                            reduction,
-                            variable,
-                            domain,
-                            None,
-                            lattice_tail.conditions,
-                            lattice_tail.remainder,
-                            lattice_tail.certificate,
-                            lattice_tail,
-                        )
+                        return replace(result, normalization=lattice_tail)
 
         result = _sum_impl(
             saddle_summand,
@@ -1948,6 +3022,7 @@ def _discrete_statistical_route(
             terms=terms,
             method=requested,
             normalization=normalization,
+            assumptions=assumptions,
         )
         if result.status != "UNKNOWN":
             status = result.status
@@ -1959,7 +3034,7 @@ def _discrete_statistical_route(
                 # uniform theorem.  Until that theorem is proved, retain the
                 # useful normalized saddle expansion but do not overstate the
                 # overall sum as certified.
-                if status == "CERTIFIED":
+                if status in {"EXACT", "CERTIFIED"}:
                     status = "FORMAL"
                     remainder = None
                 method_name = "pmf/stirling+" + result.method
@@ -1974,7 +3049,7 @@ def _discrete_statistical_route(
                 variable,
                 domain,
                 None,
-                (),
+                result.conditions,
                 remainder,
                 result.certificate
                 if isinstance(result.certificate, LaplaceRemainderCertificate)
@@ -2000,6 +3075,7 @@ def expectation(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: Literal["+", "-"] | None = None,
     terms: int = 4,
     method: Literal[
         "auto",
@@ -2027,7 +3103,9 @@ def expectation(
     The first argument is always the expression being averaged and may depend
     on one or more SymPy random variables. ``bindings`` may map ordinary SymPy
     symbols in that expression to ``RandomSymbol`` objects; ``condition`` forms
-    a conditional expectation through SymPy's probability-space machinery.
+    a scalar conditional expectation on the original law's support when
+    the conditioning mass is provably positive. The conditional route
+    evaluates the exact ratio of the restricted moment and event mass.
     ``auto`` first asks SymPy for the exact joint expectation. If that route does
     not settle the problem, the package provides density/PMF and
     Laplace/saddle fallbacks for a single random variable; ``random_symbol`` can
@@ -2036,37 +3114,74 @@ def expectation(
     """
 
     assumptions = normalize_assumptions(assumptions)
-    if terms < 1:
-        raise ValueError("terms must be positive")
+    if assumptions is sp.S.false:
+        raise ValueError("expectation assumptions must admit a parameter value")
+    point = sp.sympify(point)
+    chart = StatisticalLimit.from_query(parameter, point, direction, assumptions)
+    if isinstance(terms, bool) or not isinstance(terms, (int, sp.Integer)) or terms < 1:
+        raise ValueError("terms must be a positive integer")
     expr = sp.refine(
         _prepare_statistical_query(
             expr,
             bindings=bindings,
-            condition=condition,
             random_symbol=random_symbol,
             method=method,
             label="expectation",
         ),
         assumptions,
     )
+    if condition is not None:
+        condition = _apply_random_bindings(condition, bindings)
+    if chart is not None:
+        result = expectation(
+            chart.normalize(expr),
+            chart.normalize(random_symbol),
+            parameter=chart.scale,
+            terms=terms,
+            method=method,
+            condition=chart.normalize(condition),
+            assumptions=chart.hypotheses(assumptions),
+        )
+        return chart.restore_result(result, assumptions)
+    if condition is not None:
+        if condition is not sp.S.true and (
+            _random_symbols(condition) or _decide(condition, assumptions) is not True
+        ):
+            return _conditional_expectation(
+                expr,
+                condition,
+                random_symbol,
+                parameter,
+                point,
+                terms,
+                method,
+                assumptions,
+            )
+    if not _random_symbols(expr) and _defined_extended_value(expr):
+        return _result_from_expression(
+            expr,
+            parameter,
+            point,
+            terms,
+            method="deterministic-expectation",
+            status="EXACT",
+            conditions=() if assumptions is sp.true else (assumptions,),
+        )
     # Exact SymPy expectation can handle products of multiple random variables.
     # Resolve a single RV only when we actually need the one-dimensional
     # density/PMF fallback.  This is important for covariance and joint moments.
     if method in {"auto", "exact"}:
-        exact = _try_exact_expectation(expr, parameter)
+        exact = _try_exact_expectation(expr, assumptions)
         if exact is not None:
-            usable = _finite_asymptotic_series(
-                exact, parameter, point, terms, complete=True
+            return _result_from_expression(
+                exact,
+                parameter,
+                point,
+                terms,
+                method="exact-expectation",
+                status="EXACT",
+                conditions=() if assumptions is sp.S.true else (assumptions,),
             )
-            if usable is not None or method == "exact":
-                return _result_from_expression(
-                    exact,
-                    parameter,
-                    point,
-                    terms,
-                    method="exact-expectation",
-                    status="EXACT",
-                )
         if method == "exact":
             return StatisticalResult(
                 E(expr, evaluate=False),
@@ -2076,12 +3191,35 @@ def expectation(
                 "UNKNOWN",
             )
 
+    if random_symbol is not None and any(
+        symbol != random_symbol for symbol in _random_symbols(expr)
+    ):
+        raise ValueError(
+            "the selected scalar route cannot integrate other random variables"
+        )
     rv = _resolve_random_symbol(expr, random_symbol)
     support = _support(rv)
     kind = _probability_space_kind(rv)
     _validate_route_method(method, kind)
     if kind == "continuous":
-        return _continuous_statistical_route(
+        if method == "series":
+            integrand, variable = _continuous_reduction(expr, rv, support)
+            reduction = _set_integral(integrand, variable, support)
+            result = _window_result(
+                expr, rv, reduction, support, parameter, point, terms, assumptions
+            )
+            return result or StatisticalResult(
+                reduction,
+                parameter,
+                point,
+                "density-series",
+                "UNKNOWN",
+                reduction=reduction,
+                integration_variable=variable,
+                domain=support,
+                conditions=() if assumptions is sp.true else (assumptions,),
+            )
+        result = _continuous_statistical_route(
             expr,
             rv,
             support,
@@ -2090,9 +3228,26 @@ def expectation(
             terms,
             prefer_laplace=method == "laplace",
             allow_exact_special=method == "density",
+            assumptions=assumptions,
         )
-    return _discrete_statistical_route(
-        expr, rv, support, parameter, point, terms, sum_method=method
+        if assumptions is not sp.S.true:
+            result = replace(result, conditions=(*result.conditions, assumptions))
+        return result
+    result = _discrete_statistical_route(
+        expr,
+        rv,
+        support,
+        parameter,
+        point,
+        terms,
+        sum_method=method,
+        assumptions=assumptions,
+    )
+    return replace(
+        result,
+        conditions=tuple(
+            dict.fromkeys((*result.conditions, *sp.And.make_args(assumptions)))
+        ),
     )
 
 
@@ -2102,6 +3257,7 @@ def probability(
     *,
     parameter: sp.Symbol,
     point: sp.Expr = sp.oo,
+    direction: Literal["+", "-"] | None = None,
     terms: int = 4,
     method: Literal[
         "auto",
@@ -2126,90 +3282,285 @@ def probability(
 ) -> StatisticalResult:
     """Compute an asymptotic probability for an event.
 
-    ``event`` may contain SymPy ``RandomSymbol`` objects directly, or ordinary
-    symbols may be mapped to random symbols with ``bindings``.  Exact SymPy
-    probability is attempted before a one-random-variable fallback, so exact
-    joint events are supported when SymPy can evaluate them.  ``condition``
-    requests conditional probability.  Structural density/PMF and Laplace
-    fallbacks remain one-dimensional.
+    ``event`` may contain a SymPy ``RandomSymbol`` directly or use ordinary
+    symbols mapped through ``bindings``. Scalar affine comparisons and their
+    Boolean combinations are evaluated on the original support. Conditional
+    probabilities require a provably positive conditioning probability.
+    Fixed affine comparisons of independent Gaussian variables can use
+    SymPy's joint reduction. Other unsupported events return ``UNKNOWN``.
     """
 
     assumptions = normalize_assumptions(assumptions)
-    if terms < 1:
-        raise ValueError("terms must be positive")
-    event = sp.refine(
-        _prepare_statistical_query(
-            event,
-            bindings=bindings,
-            condition=condition,
-            random_symbol=random_symbol,
-            method=method,
-            label="probability",
-        ),
-        assumptions,
+    if assumptions is sp.S.false:
+        raise ValueError("probability assumptions must admit a parameter value")
+    conditions = () if assumptions is sp.S.true else sp.And.make_args(assumptions)
+    point = sp.sympify(point)
+    chart = StatisticalLimit.from_query(parameter, point, direction, assumptions)
+    if isinstance(terms, bool) or not isinstance(terms, (int, sp.Integer)) or terms < 1:
+        raise ValueError("terms must be a positive integer")
+    event = _prepare_statistical_query(
+        event,
+        bindings=bindings,
+        random_symbol=random_symbol,
+        method=method,
+        label="probability",
     )
-    if method in {"auto", "exact"}:
-        exact = _try_exact_probability(event, parameter)
-        if exact is not None:
-            series = _finite_asymptotic_series(
-                exact, parameter, point, terms, complete=True
-            )
-            # Special-function tails such as erfc(a*sqrt(n)) are exact but not
-            # useful to the asymptotic algebra.  In auto mode continue to the
-            # defining density so the Laplace route can expose the tail scale.
-            if series is not None or method == "exact":
-                return _result_from_expression(
-                    exact,
-                    parameter,
-                    point,
-                    terms,
-                    method="exact-probability",
-                    status="EXACT",
-                )
-        if method == "exact":
-            return StatisticalResult(
-                P(event, evaluate=False),
-                parameter,
-                point,
-                "exact-probability",
-                "UNKNOWN",
-            )
+    if condition is not None:
+        condition = _apply_random_bindings(condition, bindings)
+    if chart is not None:
+        result = probability(
+            chart.normalize(event),
+            chart.normalize(random_symbol),
+            parameter=chart.scale,
+            terms=terms,
+            method=method,
+            condition=chart.normalize(condition),
+            assumptions=chart.hypotheses(assumptions),
+        )
+        return chart.restore_result(result, assumptions)
+    if (
+        condition is not None
+        and not _random_symbols(condition)
+        and (_decide(condition, assumptions) is True)
+    ):
+        condition = None
+    observed = event if condition is None else sp.And(event, condition)
+    symbols = (
+        _random_symbols(sp.Tuple(event, condition))
+        if condition is not None
+        else _random_symbols(event)
+    )
+    rv = random_symbol if random_symbol is not None else symbols[0] if symbols else None
+    floats = event.atoms(sp.Float)
+    if condition is not None:
+        floats |= condition.atoms(sp.Float)
+    if rv is not None:
+        floats |= rv.atoms(sp.Float)
 
-    # Only the structural fallback requires one distinguished random variable.
-    rv = _resolve_random_symbol(event, random_symbol)
-
-    event_set = _event_domain(event, rv)
-    if event_set is None:
+    def unknown(reduction=None, variable=None, domain=None):
+        expression = (
+            P(event, given_condition=condition, evaluate=False)
+            if reduction is None
+            else reduction
+        )
         return StatisticalResult(
-            P(event, evaluate=False), parameter, point, "event-reduction", "UNKNOWN"
+            expression,
+            parameter,
+            point,
+            "event-reduction",
+            "UNKNOWN",
+            reduction=reduction,
+            integration_variable=variable,
+            domain=domain,
+            conditions=conditions,
         )
-    domain = sp.Intersection(_support(rv), event_set)
-    if domain is sp.S.EmptySet:
-        return _result_from_expression(
-            sp.S.Zero, parameter, point, terms, method="empty-event", status="EXACT"
-        )
-    kind = _probability_space_kind(rv)
-    _validate_route_method(method, kind)
-    if kind == "continuous":
-        if isinstance(domain, sp.FiniteSet):
-            return _result_from_expression(
-                sp.S.Zero,
-                parameter,
-                point,
-                terms,
-                method="continuous-point-event",
-                status="EXACT",
-            )
-        return _continuous_statistical_route(
-            sp.S.One,
-            rv,
-            domain,
+
+    def exact(value, route, reduction=None, variable=None, domain=None):
+        record_symbolic_event("stat_exact_reductions")
+        if value.has(sp.erf):
+            value = sp.expand(value.rewrite(sp.erfc))
+        value = _probability_precision(value, floats)
+        result = _result_from_expression(
+            value,
             parameter,
             point,
             terms,
-            prefer_laplace=method == "laplace",
-            allow_exact_special=method == "density",
+            method=route,
+            status="EXACT",
+            reduction=reduction,
+            integration_variable=variable,
+            domain=domain,
+            conditions=conditions,
         )
-    return _discrete_statistical_route(
-        sp.S.One, rv, domain, parameter, point, terms, sum_method=method
-    )
+        return (
+            replace(result, series=None) if value.is_Float and value.is_zero else result
+        )
+
+    if rv is None and condition is None:
+        decision = _decide(event, assumptions)
+        if decision is not None:
+            return exact(sp.Integer(decision), "deterministic-event")
+    if len(symbols) > 1 or (symbols and rv != symbols[0]):
+        if method in {"auto", "exact"} and condition is None:
+            value = _try_exact_probability(event, assumptions)
+            if value is not None:
+                return exact(value, "exact-probability")
+        return unknown()
+    try:
+        kind = _probability_space_kind(rv) if rv is not None else None
+    except NotImplementedError:
+        return unknown()
+    if kind is None:
+        return unknown()
+    _validate_route_method(method, kind)
+    # Lift floating bounds for set comparisons. In particular, an exactly
+    # represented floating integer is still a member of the counting lattice.
+    bound_expression = event if condition is None else sp.Tuple(event, condition)
+    bound_floats = {
+        value: sp.Rational(value)
+        for value in bound_expression.xreplace({rv: rv.symbol}).atoms(sp.Float)
+    }
+    bound_floats[rv] = rv
+    event_set = _event_domain(observed.xreplace(bound_floats), rv, assumptions)
+    if event_set is None:
+        return unknown()
+    try:
+        reduction, variable, domain = _event_measure_reduction(
+            event_set, rv, kind, assumptions
+        )
+    except NotImplementedError:
+        return unknown()
+    if condition is not None:
+        conditioning_set = _event_domain(
+            condition.xreplace(bound_floats), rv, assumptions
+        )
+        if conditioning_set is None:
+            return unknown()
+        try:
+            denominator = _conditioning_reduction(
+                conditioning_set, rv, kind, assumptions
+            )
+            if not denominator[-1]:
+                return unknown()
+            numerator_value = _evaluate_probability(reduction, rv, assumptions)
+            result = _conditional_ratio(
+                numerator=reduction,
+                numerator_value=numerator_value,
+                variable=variable,
+                domain=domain,
+                denominator=denominator,
+                observable=sp.S.One,
+                rv=rv,
+                parameter=parameter,
+                point=point,
+                terms=terms,
+                method=method,
+                assumptions=assumptions,
+                floats=floats,
+                label="conditional-probability",
+            )
+        except NotImplementedError:
+            return unknown()
+        return result or unknown(reduction / denominator[0], variable, domain)
+    if variable is None:
+        route = "empty-event" if reduction == 0 else "support-event"
+        return exact(reduction, route)
+    if kind == "continuous" and reduction == 0:
+        route = (
+            "continuous-point-event"
+            if isinstance(event_set, sp.FiniteSet)
+            else "empty-event"
+        )
+        return exact(reduction, route, reduction, variable, domain)
+    if (
+        kind == "continuous"
+        and isinstance(domain, sp.Interval)
+        and (
+            method == "series"
+            or (
+                method == "auto"
+                and isinstance(rv.pspace.distribution, NormalDistribution)
+            )
+        )
+    ):
+        window = _window_result(
+            sp.S.One, rv, reduction, domain, parameter, point, terms, assumptions
+        )
+        if window is not None:
+            return _with_probability_precision(window, floats)
+        if method == "series":
+            tail = _gaussian_tail_component(
+                reduction, rv, parameter, point, terms, assumptions
+            )
+            if tail is not None:
+                return _with_probability_precision(tail, floats)
+            return unknown(reduction, variable, domain)
+    if kind == "discrete" and method == "series":
+        window = _window_result(
+            sp.S.One, rv, reduction, domain, parameter, point, terms, assumptions
+        )
+        if window is not None:
+            return _with_probability_precision(window, floats)
+    native = None
+    if method in {"auto", "exact", "density", "pmf"}:
+        value = _evaluate_probability(reduction, rv, assumptions)
+        if value is not None:
+            if kind == "continuous":
+                route = "density-exact-integral"
+            else:
+                route = "pmf-exact-sum"
+            native = exact(value, route, reduction, variable, domain)
+            if (
+                method != "auto"
+                or native.series is not None
+                or value.is_number
+                or value.has(sp.Piecewise)
+            ):
+                return native
+        if method == "exact":
+            return unknown(reduction, variable, domain)
+
+    # Only an unguarded single interval or lattice range may enter a theorem.
+    try:
+        if (
+            kind == "continuous"
+            and isinstance(reduction, sp.Integral)
+            and isinstance(domain, sp.Interval)
+        ):
+            result = _continuous_statistical_route(
+                sp.S.One,
+                rv,
+                domain,
+                parameter,
+                point,
+                terms,
+                prefer_laplace=True,
+                allow_exact_special=False,
+                assumptions=assumptions,
+            )
+            if result.status != "UNKNOWN":
+                bound = result.error_bound
+                if result.status == "CERTIFIED" and bound is None:
+                    tail = _gaussian_tail_component(
+                        reduction, rv, parameter, point, terms, assumptions
+                    )
+                    if tail is not None and tail.error_bound is not None:
+                        bound = tail.error_bound.include_defect(
+                            tail.expression - result.expression
+                        )
+                return _with_probability_precision(
+                    replace(
+                        result,
+                        error_bound=bound,
+                        conditions=tuple(
+                            dict.fromkeys((*conditions, *result.conditions))
+                        ),
+                    ),
+                    floats,
+                )
+        if kind == "discrete" and isinstance(reduction, sp.Sum):
+            result = _discrete_statistical_route(
+                sp.S.One,
+                rv,
+                domain,
+                parameter,
+                point,
+                terms,
+                sum_method=method,
+                assumptions=assumptions,
+            )
+            if result.status != "UNKNOWN":
+                return _with_probability_precision(
+                    replace(result, conditions=(*conditions, *result.conditions)),
+                    floats,
+                )
+    except NotImplementedError:
+        pass
+    if native is not None:
+        return native
+    if (
+        method == "laplace"
+        and (value := _evaluate_probability(reduction, rv, assumptions)) is not None
+    ):
+        return exact(value, "density-exact-integral", reduction, variable, domain)
+    return unknown(reduction, variable, domain)

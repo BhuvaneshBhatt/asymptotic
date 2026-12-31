@@ -26,6 +26,11 @@ def _regular_germ(expression, variable):
         return expression.args[0].subs(variable, 0).is_zero is True and _regular_germ(
             expression.args[0], variable
         )
+    if expression.func is sp.log:
+        argument = expression.args[0]
+        return sp.re(argument.subs(variable, 0)).is_positive is True and _regular_germ(
+            argument, variable
+        )
     return expression.func in (
         sp.sin,
         sp.cos,
@@ -35,27 +40,24 @@ def _regular_germ(expression, variable):
     ) and _regular_germ(expression.args[0], variable)
 
 
-def _meromorphic_value(expression, variable, point):
-    """Use bounded Taylor valuations only for quotients of regular analytic germs."""
+def meromorphic_valuation(expression, variable, point):
+    """Return the leading power and coefficient of a regular analytic quotient."""
     if sp.count_ops(expression) > 80:
         return None
     expression = (
         expression.rewrite(sp.sin) if expression.has(sp.tan, sp.cot) else expression
     )
-    numerator, denominator = sp.fraction(sp.together(expression))
-    if not (
-        _regular_germ(numerator, variable) and _regular_germ(denominator, variable)
-    ):
-        return None
     t = sp.Dummy("complex_displacement")
+    local = expression.subs(variable, point + t)
+    numerator, denominator = sp.fraction(sp.together(local))
+    if not (_regular_germ(numerator, t) and _regular_germ(denominator, t)):
+        return None
     coefficients = []
     for term in (numerator, denominator):
         if term == 0:
             coefficients.append((sp.oo, sp.S.Zero))
             continue
-        expansion = (
-            sp.series(term.subs(variable, point + t), t, 0, 9).removeO().expand()
-        )
+        expansion = sp.series(term, t, 0, 9).removeO().expand()
         terms = [
             (j, expansion.coeff(t, j)) for j in range(9) if expansion.coeff(t, j) != 0
         ]
@@ -69,7 +71,7 @@ def _meromorphic_value(expression, variable, point):
     (ni, nc), (di, dc) = coefficients
     if dc == 0:
         return None
-    return sp.zoo if ni < di else sp.S.Zero if ni > di else sp.simplify(nc / dc)
+    return ni - di, sp.simplify(nc / dc)
 
 
 def complex_limit(
@@ -117,13 +119,19 @@ def complex_limit(
         )
         return _value_or_result(result, return_result)
     if point is sp.zoo:
-        from .complex_tail_germs import spherical_growth_certificate
+        from .complex_tail_germs import (
+            spherical_exponential_conflict,
+            spherical_growth_certificate,
+        )
 
         certificate = spherical_growth_certificate(expression, variable)
+        if certificate is None:
+            certificate = spherical_exponential_conflict(expression, variable)
         if certificate is not None:
-            status, value, item = certificate
+            status, value, evidence = certificate
+            items = evidence if isinstance(evidence, tuple) else (evidence,)
             result = SimultaneousLimitResult(
-                expression, (variable,), (point,), status, value, (item,)
+                expression, (variable,), (point,), status, value, items
             )
         else:
             result = SimultaneousLimitResult(
@@ -141,8 +149,34 @@ def complex_limit(
         return _value_or_result(result, return_result)
     displacement = sp.Dummy("complex_displacement")
     centered = expression.subs(variable, point + displacement)
-    value = _meromorphic_value(centered, displacement, sp.S.Zero)
-    if value is not None:
+    if centered.has(sp.exp) and not centered.free_symbols - {displacement}:
+        from .complex_tail_germs import spherical_exponential_conflict
+
+        reciprocal = sp.Dummy("reciprocal_complex_displacement")
+        conflict = spherical_exponential_conflict(
+            centered.subs(displacement, 1 / reciprocal), reciprocal
+        )
+        if conflict is not None:
+            status, value, evidence = conflict
+            items = tuple(
+                replace(
+                    item,
+                    substitutions=tuple(
+                        (variable, point + 1 / path) for _, path in item.substitutions
+                    ),
+                )
+                for item in evidence
+            )
+            return _value_or_result(
+                SimultaneousLimitResult(
+                    expression, (variable,), (point,), status, value, items
+                ),
+                return_result,
+            )
+    valuation = meromorphic_valuation(centered, displacement, sp.S.Zero)
+    if valuation is not None:
+        order, coefficient = valuation
+        value = sp.zoo if order < 0 else sp.S.Zero if order > 0 else coefficient
         result = SimultaneousLimitResult(
             expression,
             (variable,),

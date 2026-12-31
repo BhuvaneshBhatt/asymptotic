@@ -65,16 +65,6 @@ def same_infinite_direction(a, b):
 
 
 def worker(index, root, case_timeout=5):
-    # Import heavy symbolic stack only in isolated worker.
-    import sympy as sp
-    from reference_expression_parser import parse_reference_expression
-    from sympy.polys.polyerrors import NotAlgebraic
-
-    from asymptotic.conditional import ConditionalExpression
-    from asymptotic.fixed_ray_branch_germs import DirectionalInfinity
-    from asymptotic.limits import limit
-    from asymptotic.reference_normalization import multivariate_reference_namespace
-
     c = json.loads(
         (root / "tests/data/multivariate_limit_reference_cases.json").read_text()
     )[index]
@@ -92,6 +82,20 @@ def worker(index, root, case_timeout=5):
             )
         )
         return
+
+    # An excluded row needs only its identifier and can be reported without
+    # loading a symbolic backend or parsing its source.
+    import sympy as sp
+    from reference_expression_parser import parse_reference_expression
+    from sympy.polys.polyerrors import NotAlgebraic
+
+    from asymptotic.conditional import ConditionalExpression
+    from asymptotic.fixed_ray_branch_germs import DirectionalInfinity
+    from asymptotic.limits import limit
+    from asymptotic.reference_normalization import (
+        multivariate_reference_namespace,
+        scalar_reference_assumptions,
+    )
 
     expired = False
 
@@ -148,7 +152,16 @@ def worker(index, root, case_timeout=5):
         vs = tuple(sy[n] for n in c["variables"])
         tar = tuple(sp.sympify(v, locals=loc) for v in c["target"])
         dom = sp.sympify(c.get("domain", "True"), locals=loc)
-        r = limit(e, vs, tar, domain=dom, return_result=True)
+        hypotheses = scalar_reference_assumptions(c.get("assumptions", "True"), loc)
+        r = limit(
+            e,
+            vs,
+            tar,
+            domain=dom,
+            assumptions=hypotheses,
+            analytic_functions=c.get("analytic_functions", ()),
+            return_result=True,
+        )
         ex = (
             sp.sympify(c["expected"], locals=loc)
             if c["expected_kind"]

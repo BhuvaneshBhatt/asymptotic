@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
+
 
 def _certified_extremum(objective, constraints, variables, *, kind):
     """Return a certified exact extremum, preferring semialg and then symbopt.
@@ -16,9 +18,11 @@ def _certified_extremum(objective, constraints, variables, *, kind):
         from semialg import semialgebraic_maximize, semialgebraic_minimize
 
         solver = semialgebraic_maximize if kind == "max" else semialgebraic_minimize
-        result = solver(objective, constraints, variables, return_result=True)
+        result = call_semialg(
+            solver, objective, constraints, variables, return_result=True
+        )
         value = getattr(result, "value", None)
-        if getattr(result, "certified", False):
+        if value is not None and getattr(result, "certified", False):
             return sp.sympify(value), "semialg"
         # Some exact critical-point enumerations find the right algebraic value
         # but conservatively leave ``certified=False`` when one enumeration
@@ -34,9 +38,11 @@ def _certified_extremum(objective, constraints, variables, *, kind):
                 else sp.Ge(objective, candidate)
             )
             if (
-                implies(constraints, bound, variables) is True
-                and is_satisfiable(
-                    sp.And(constraints, sp.Eq(objective, candidate)), variables
+                call_semialg(implies, constraints, bound, variables) is True
+                and call_semialg(
+                    is_satisfiable,
+                    sp.And(constraints, sp.Eq(objective, candidate)),
+                    variables,
                 )
                 is True
             ):
@@ -79,7 +85,10 @@ def _certified_extremum(objective, constraints, variables, *, kind):
     try:
         import symbopt
 
-        solver = symbopt.maximize if kind == "max" else symbopt.minimize
+        name = "maximize" if kind == "max" else "minimize"
+        solver = getattr(symbopt, f"{name}_result", None)
+        if solver is None:
+            solver = getattr(symbopt, name)
         result = solver(objective, list(relations), variables=variables)
         if getattr(result, "certified", False):
             value = getattr(result, "optimum_value", getattr(result, "value", None))

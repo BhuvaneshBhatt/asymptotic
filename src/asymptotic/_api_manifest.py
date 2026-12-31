@@ -8,6 +8,11 @@ carry no stability promise.
 PRIMARY_API = frozenset(
     {
         "AsymptoticContext",
+        "residue",
+        "finite_part",
+        "coefficient_asymptotic",
+        "analyze",
+        "EvaluationBudget",
         "analytic_limit",
         "SquareWave",
         "DirectionalInfinity",
@@ -78,6 +83,13 @@ PRIMARY_API = frozenset(
 
 _CORE_EXPERT_API = frozenset(
     {
+        "CoefficientAsymptotic",
+        "EvaluationResult",
+        "EvaluationStage",
+        "LocalCoefficientResult",
+        "cubic_saddle_transition",
+        "gaussian_endpoint_transition",
+        "quartic_saddle_transition",
         "AlgebraicBranch",
         "AnalyticCompositionFrontier",
         "ArgumentDomain",

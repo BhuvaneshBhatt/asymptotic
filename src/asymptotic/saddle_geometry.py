@@ -25,11 +25,20 @@ class SaddleGeometryCertificate:
 
 def _power_scale(expr: sp.Expr, variable: sp.Symbol) -> sp.Expr | None:
     """Prove expr=O(variable**power) from its logarithmic order."""
+    amplitude = sp.factor_terms(expr)
+    power = amplitude.as_powers_dict().get(variable, sp.S.Zero)
+    coefficient = amplitude / variable**power
+    if (
+        power.is_real is True
+        and coefficient.is_zero is False
+        and not coefficient.has(variable)
+    ):
+        return power
     try:
         power = bounded_limit(sp.log(sp.Abs(expr)) / sp.log(variable), variable, sp.oo)
     except (TypeError, ValueError, NotImplementedError, RecursionError, sp.PoleError):
         return None
-    if power is None or isinstance(power, sp.Limit) or power.has(sp.nan, sp.zoo):
+    if power is None or power.is_finite is not True:
         return None
     return sp.simplify(power)
 
@@ -62,7 +71,7 @@ def analyze_saddle_geometry(
             if (
                 power is not None
                 and power.is_negative is True
-                and (best is None or sp.N(power) < sp.N(best[3]))
+                and (best is None or (power - best[3]).is_negative is True)
             ):
                 best = (first, second, separation, power)
     if best is None:
@@ -88,7 +97,11 @@ def analyze_exponential_integral(
     if not isinstance(integral, sp.Integral) or len(integral.limits) != 1:
         return None
     t = integral.limits[0][0]
-    exponentials = tuple(integral.function.atoms(sp.exp))
+    exponentials = tuple(
+        factor
+        for factor in sp.Mul.make_args(integral.function)
+        if factor.func is sp.exp and factor.has(large_parameter) and factor.has(t)
+    )
     candidates = []
     for exponential in exponentials:
         exponent = sp.expand(exponential.args[0])

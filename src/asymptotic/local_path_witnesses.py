@@ -144,9 +144,9 @@ def local_path_conflict(expr, variables, target, domain, assumptions):
 def reciprocal_phase_conflict(expr, variables, target, domain, assumptions):
     """Lift two attained reciprocal-power sine/cosine phases along a real axis.
 
-    The axis restriction must be affine in one oscillator, with a continuous
-    finite offset and a continuous nonzero amplitude. Analytic denominator
-    germs separately exclude poles before the explicit phase sequences are used.
+    Match reciprocal monomials sharing a phase, including a sine and cosine
+    with divergent amplitudes. Original denominator germs exclude poles
+    before phases are specialized, then each reduced ray is evaluated.
     """
     from ._limit_composition import _regular_composition
 
@@ -180,15 +180,20 @@ def reciprocal_phase_conflict(expr, variables, target, domain, assumptions):
     ):
         return None
     t = sp.Dummy("phase_axis_parameter", positive=True)
-    q = sp.Dummy("oscillator_value", real=True)
     index = sp.Dummy("attained_phase_index", positive=True, integer=True)
     denominators = [
         power.base for power in expr.atoms(sp.Pow) if power.exp.is_negative is True
     ]
     denominators.extend(atom.args[0] for atom in expr.atoms(sp.log))
     denominators.extend(sp.cos(atom.args[0]) for atom in expr.atoms(sp.tan))
-    for axis in range(len(variables)):
-        path = tuple(p + (t if i == axis else sp.S.Zero) for i, p in enumerate(target))
+    from .principal_ray_germs import _directions_disagree, _ray_value
+
+    slopes = [
+        tuple(int(i == k) for i in range(len(variables))) for k in range(len(variables))
+    ]
+    slopes.append((1,) * len(variables))
+    for slope in slopes:
+        path = tuple(p + c * t for p, c in zip(target, slope, strict=True))
         substitutions = dict(zip(variables, path, strict=True))
         if any(
             not _nonzero_germ(base.subs(substitutions, simultaneous=True), t)
@@ -196,61 +201,54 @@ def reciprocal_phase_conflict(expr, variables, target, domain, assumptions):
         ):
             continue
         along = expr.subs(substitutions, simultaneous=True)
-        oscillators = list(along.atoms(sp.sin, sp.cos))
+        oscillators = sorted(along.atoms(sp.sin, sp.cos), key=sp.default_sort_key)
         for atom in oscillators:
             coefficient, exponent = atom.args[0].as_coeff_exponent(t)
             if (
-                coefficient.is_Rational is not True
-                or coefficient == 0
+                coefficient.is_real is not True
+                or coefficient.is_finite is not True
+                or coefficient.is_zero is not False
                 or exponent not in (-1, -2, -3, -4)
             ):
                 continue
-            skeleton = along.xreplace({atom: q})
-            if bounded_degree(skeleton, (q,), 1) is None:
-                continue
-            try:
-                polynomial = sp.Poly(skeleton, q)
-            except sp.PolynomialError:
-                continue
-            if polynomial.degree() != 1:
-                continue
-            amplitude = _regular_composition(polynomial.coeff_monomial(q), (t,), (0,))
-            offset = _regular_composition(polynomial.coeff_monomial(1), (t,), (0,))
-            if (
-                amplitude is None
-                or offset is None
-                or amplitude.is_zero is not False
-                or amplitude.is_real is not True
-                or offset.is_real is not True
-            ):
-                continue
-            if atom.func is sp.sin:
-                phases = (
-                    sp.pi / 2 + 2 * sp.pi * index,
-                    3 * sp.pi / 2 + 2 * sp.pi * index,
-                )
-                values = (sp.sign(coefficient), -sp.sign(coefficient))
-            else:
-                phases = (2 * sp.pi * index, sp.pi + 2 * sp.pi * index)
-                values = (sp.S.One, -sp.S.One)
+            phase_scale = sp.Abs(coefficient)
+            matching = {}
+            for member in oscillators:
+                c, power = member.args[0].as_coeff_exponent(t)
+                if power == exponent and c in (phase_scale, -phase_scale):
+                    matching[member] = sp.sign(c)
             evidence = []
-            for phase, value in zip(phases, values, strict=True):
-                radius = (sp.Abs(coefficient) / phase) ** (-1 / exponent)
+            peaks = (
+                (sp.pi / 2, 3 * sp.pi / 2, sp.S.Zero, sp.pi)
+                if atom.func is sp.sin
+                else (sp.S.Zero, sp.pi, sp.pi / 2, 3 * sp.pi / 2)
+            )
+            for angle in peaks:
+                replacements = {f: f.func(sign * angle) for f, sign in matching.items()}
+                skeleton = along.xreplace(replacements)
+                value = _regular_composition(skeleton, (t,), (0,))
+                if value is None:
+                    value = _ray_value(skeleton, t)
+                if value is None:
+                    continue
+                phase = angle + 2 * sp.pi * index
+                radius = (phase_scale / phase) ** (-1 / exponent)
                 sequence = tuple(
                     (v, p.subs(t, radius)) for v, p in zip(variables, path, strict=True)
                 )
-                evidence.append(
-                    LimitEvidence(
-                        "attained_reciprocal_phase",
-                        "The positive radius about the exact finite target, (abs(c)/theta_j)**(1/p), approaches zero "
-                        "and attains the prescribed sine/cosine phase exactly. Nonzero analytic "
-                        "denominator germs avoid poles eventually; continuous amplitude and "
-                        "offset give distinct subsequential limits.",
-                        sequence,
-                        amplitude * value + offset,
-                    )
+                item = LimitEvidence(
+                    "attained_reciprocal_phase",
+                    "The positive radius about the exact finite target, (abs(c)/theta_j)**(1/p), approaches zero "
+                    "and attains the prescribed sine/cosine phases exactly. Nonzero analytic "
+                    "denominator germs avoid poles eventually. Exact leading orders of "
+                    "the remaining powers give distinct subsequential limits.",
+                    sequence,
+                    value,
                 )
-            return tuple(evidence)
+                for previous in evidence:
+                    if _directions_disagree(previous.value, value):
+                        return previous, item
+                evidence.append(item)
     return None
 
 

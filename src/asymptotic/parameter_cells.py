@@ -7,6 +7,8 @@ from itertools import product
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
+
 
 @dataclass(frozen=True)
 class ParameterCell:
@@ -58,8 +60,8 @@ def satisfiable_parameter_condition(condition, parameters):
     try:
         from semialg import is_satisfiable
 
-        result = is_satisfiable(condition, parameters)
-        return bool(getattr(result, "satisfiable", result))
+        result = call_semialg(is_satisfiable, condition, parameters)
+        return getattr(result, "satisfiable", result)
     except (
         ImportError,
         AttributeError,

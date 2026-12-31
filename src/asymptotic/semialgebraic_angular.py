@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
 from .coverage import CoverageCertificate
 
 
@@ -68,8 +69,13 @@ def semialgebraic_angular_image(expression, variables, domain=sp.S.true):
     try:
         from semialg import function_range
 
-        result = function_range(
-            expression, domain, variables, method="auto", return_result=True
+        result = call_semialg(
+            function_range,
+            expression,
+            domain,
+            variables,
+            method="auto",
+            return_result=True,
         )
         formula = result.formula
         z = result.value_symbol

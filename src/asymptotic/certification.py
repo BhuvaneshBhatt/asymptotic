@@ -10,7 +10,7 @@ def _replay_object(obj: object) -> bool | None:
             value = replay()
         except (TypeError, ValueError, NotImplementedError):
             return False
-        return value if value in (True, False, None) else bool(value)
+        return value if value in (True, False, None) else False
     certificate = getattr(obj, "certificate", None)
     if certificate is not None:
         return _replay_object(certificate)
@@ -38,7 +38,11 @@ def replay_certification(result: object) -> bool | None:
 
     probability = getattr(result, "probability", None)
     if probability is not None:
-        return replay_certification(probability)
+        remainder = getattr(result, "remainder", None)
+        return (
+            bool(getattr(remainder, "is_certified", False))
+            and replay_certification(probability) is True
+        )
 
     sources = tuple(getattr(result, "sources", ()) or ())
     if sources:
@@ -51,6 +55,6 @@ def replay_certification(result: object) -> bool | None:
                 checks.append(_replay_object(source))
         if checks and all(check is True for check in checks):
             remainder = getattr(result, "remainder", None)
-            return remainder is None or bool(getattr(remainder, "is_certified", False))
+            return bool(getattr(remainder, "is_certified", False))
         return False
     return False

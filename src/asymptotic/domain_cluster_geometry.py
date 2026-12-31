@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import sympy as sp
 from sympy.core.relational import Relational
 
+from ._semialg_backend import call_semialg
 from ._symbolic_policy import bounded_limit
 from .coverage import CoverageCertificate
 
@@ -52,12 +53,23 @@ def _relaxed_closure_formula(expr):
 
 def _accumulates_at_target(component, variables, target):
     """Exact first-order accumulation test using semialgebraic QE."""
+    from .domain_witnesses import attained_ray
+
+    if component is sp.false:
+        return False
+    branches = sp.Or.make_args(component)
+    if len(branches) <= 16 and any(
+        attained_ray(branch, variables, target) is not None for branch in branches
+    ):
+        return True
     distance2 = sp.Add(*((v - a) ** 2 for v, a in zip(variables, target, strict=True)))
     punctured_component = sp.And(component, distance2 > 0)
+    if punctured_component is sp.false:
+        return False
     try:
         from semialg import is_empty
 
-        empty = is_empty(punctured_component, variables)
+        empty = call_semialg(is_empty, punctured_component, variables)
         if empty is True:
             return False
     except (
@@ -70,7 +82,9 @@ def _accumulates_at_target(component, variables, target):
         sp.PolynomialError,
     ):
         pass
-    eps = sp.Dummy("_eps", positive=True)
+    # The positivity guard must remain visible to quantifier elimination.
+    # Encoding it as a Symbol assumption drops the guard before QE binds eps.
+    eps = sp.Dummy("_eps", real=True)
     matrix = sp.Implies(
         eps > 0,
         sp.And(component, distance2 > 0, distance2 < eps**2),
@@ -80,9 +94,11 @@ def _accumulates_at_target(component, variables, target):
         from semialg import quantifier_eliminate
 
         prefix = [("forall", eps)] + [("exists", v) for v in variables]
-        result = quantifier_eliminate(matrix, prefix)
-        if result is sp.S.true:
+        result = call_semialg(quantifier_eliminate, matrix, prefix)
+        if result is sp.S.true or result is True:
             return True
+        if result is sp.S.false or result is False:
+            return False
     except (
         ImportError,
         AttributeError,
@@ -95,8 +111,8 @@ def _accumulates_at_target(component, variables, target):
         pass
     relaxed = _relaxed_closure_formula(component)
     at_target = sp.simplify(relaxed.subs(dict(zip(variables, target, strict=True))))
-    if at_target is sp.S.true:
-        return True
+    # The relaxed constraints give a necessary condition only. In particular
+    # they include isolated points and may remove incompatible strict signs.
     if at_target is sp.S.false:
         return False
     return None
@@ -126,6 +142,27 @@ def local_domain_components(domain, variables, target):
     variables = tuple(variables)
     target = tuple(map(sp.sympify, target))
     if domain is sp.S.true:
+        if len(variables) == 1:
+            x = variables[0]
+            (point,) = target
+            conditions = [
+                side for side in (x < point, x > point) if side is not sp.false
+            ]
+            components = tuple(
+                LocalDomainComponent(side, side, True, "half_neighborhood")
+                for side in conditions
+            )
+            return LocalDomainGeometry(
+                variables,
+                target,
+                domain,
+                components,
+                CoverageCertificate.complete(
+                    "full_domain",
+                    "the punctured real line splits into the admitted sides",
+                    tuple(conditions),
+                ),
+            )
         comp = LocalDomainComponent(
             sp.S.true,
             sp.Not(_target_equalities(variables, target)),
@@ -145,7 +182,7 @@ def local_domain_components(domain, variables, target):
     try:
         from semialg import connected_components
 
-        raw = tuple(connected_components(punctured, variables))
+        raw = tuple(call_semialg(connected_components, punctured, variables))
     except (ImportError, AttributeError, NotImplementedError, TypeError, ValueError):
         return LocalDomainGeometry(
             variables,

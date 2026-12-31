@@ -64,13 +64,18 @@ def test_radial_angular_case_reaches_expensive_routes():
     assert result.evidence
 
 
-def test_radial_oscillation_with_vanishing_perturbation_is_dne_0721():
+def test_perturbed_radial_oscillation_attains_both_extrema():
     x, y = sp.symbols("x y", real=True)
     q = x * x + y * y
     expr = 2 * q ** sp.Rational(3, 2) * sp.cos(1 / q) - sp.sin(1 / q)
     result = limit(expr, (x, y), (0, 0), return_result=True)
     assert result.status is LimitStatus.DOES_NOT_EXIST
-    assert any(ev.method == "vanishing_perturbation_cluster" for ev in result.evidence)
+    assert {item.value for item in result.evidence} == {-1, 1}
+    for item in result.evidence:
+        sequence = dict(item.substitutions)
+        index = next(iter(set().union(*(v.free_symbols for v in sequence.values()))))
+        assert all(sp.limit(v, index, sp.oo) == 0 for v in sequence.values())
+        assert sp.simplify(expr.subs(sequence, simultaneous=True)) == item.value
 
 
 def test_reference_approach_variable():

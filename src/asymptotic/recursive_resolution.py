@@ -7,6 +7,7 @@ from itertools import combinations
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
 from ._symbolic_policy import bounded_limit, bounded_solve_system
 from .blowup_geometry import BlowUpChart, weighted_spherical_atlas
 from .coverage import CoverageCertificate, CoverageObligation
@@ -49,7 +50,9 @@ def _exact_stratum_point(stratum, variables):
     try:
         from semialg import solve_semialgebraic
 
-        result = solve_semialgebraic(sp.And(*equations), variables, samples=1)
+        result = call_semialg(
+            solve_semialgebraic, sp.And(*equations), variables, samples=1
+        )
         samples = getattr(result, "samples", ()) or ()
         if samples:
             sample = samples[0]
@@ -244,7 +247,7 @@ def _certified_locus_dimension(equations, variables):
     try:
         from semialg.optimization_geometry import polynomial_locus_dimension
 
-        d = polynomial_locus_dimension(tuple(equations), tuple(variables))
+        d = call_semialg(polynomial_locus_dimension, tuple(equations), tuple(variables))
         return int(d) if d is not None else None
     except (
         ImportError,
@@ -265,7 +268,9 @@ def _decompose_singular_stratum(stratum, variables, parent_dimension):
         from semialg import is_satisfiable
         from semialg.algebraic_geometry import irreducible_components
 
-        components = irreducible_components(stratum.defining_equations, variables)
+        components = call_semialg(
+            irreducible_components, stratum.defining_equations, variables
+        )
     except (
         ImportError,
         AttributeError,
@@ -283,7 +288,7 @@ def _decompose_singular_stratum(stratum, variables, parent_dimension):
         d = int(component.dimension)
         cond = sp.And(stratum.condition, *(sp.Eq(g, 0) for g in component.equations))
         try:
-            if not is_satisfiable(cond, variables):
+            if not call_semialg(is_satisfiable, cond, variables):
                 continue
         except (
             ArithmeticError,
@@ -354,7 +359,7 @@ def finite_stratum_atlas(stratum, variables):
     try:
         from semialg import is_satisfiable
 
-        has_singular = bool(is_satisfiable(singular_condition, variables))
+        has_singular = bool(call_semialg(is_satisfiable, singular_condition, variables))
     except (
         ImportError,
         AttributeError,
@@ -498,7 +503,9 @@ def _radial_initial(expr, chart):
         return None
 
 
-def _singular_strata(numerator, denominator, angular, constraint, variables):
+def _singular_strata(
+    numerator, denominator, angular, constraint, variables, *, include_critical=True
+):
     strata = []
     # denominator-zero divisor: angular map is unresolved/polar there.
     if denominator != 1 and denominator != 0:
@@ -519,25 +526,30 @@ def _singular_strata(numerator, denominator, angular, constraint, variables):
             )
         )
     # critical singular locus of angular rational map.
-    derivs = tuple(
-        sp.together(sp.diff(angular, v)) for v in variables if isinstance(v, sp.Symbol)
-    )
-    if derivs:
-        critical = sp.And(constraint, *(sp.Eq(sp.fraction(d)[0], 0) for d in derivs))
-        strata.append(
-            ExceptionalStratum(
-                critical,
-                "angular differential vanishes",
-                tuple(sp.fraction(d)[0] for d in derivs),
-            )
+    if include_critical:
+        derivs = tuple(
+            sp.together(sp.diff(angular, v))
+            for v in variables
+            if isinstance(v, sp.Symbol)
         )
+        if derivs:
+            critical = sp.And(
+                constraint, *(sp.Eq(sp.fraction(d)[0], 0) for d in derivs)
+            )
+            strata.append(
+                ExceptionalStratum(
+                    critical,
+                    "angular differential vanishes",
+                    tuple(sp.fraction(d)[0] for d in derivs),
+                )
+            )
     # discard provably empty strata.
     out = []
     for s in strata:
         try:
             from semialg import is_satisfiable
 
-            if not is_satisfiable(s.condition, variables):
+            if not call_semialg(is_satisfiable, s.condition, variables):
                 continue
         except (
             ImportError,
@@ -739,6 +751,9 @@ def _resolve_chart(expr, chart, domain, depth, max_depth):
             angular,
             regular_domain,
             tuple(v for v in chart.angular_variables if isinstance(v, sp.Symbol)),
+            # The certified image already contains regular stationary values.
+            # Vanishing leading denominators still require separate resolution.
+            include_critical=not result.certified,
         )
     if order > 0:
         return ResolutionNode(

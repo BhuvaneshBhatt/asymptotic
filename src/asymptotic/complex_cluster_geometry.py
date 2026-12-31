@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
 from ._symbolic_policy import bounded_ask
 from .blowup_geometry import BlowUpChart, Valuation
 from .coverage import CoverageCertificate
@@ -334,8 +335,10 @@ def branch_divisor_atlas(expr, variable, target, *, domain=True):
                 ):
                     if any(
                         bool(
-                            is_satisfiable(
-                                sp.And(c.condition, side_condition), (xr, yi)
+                            call_semialg(
+                                is_satisfiable,
+                                sp.And(c.condition, side_condition),
+                                (xr, yi),
                             )
                         )
                         for c in geometry.components

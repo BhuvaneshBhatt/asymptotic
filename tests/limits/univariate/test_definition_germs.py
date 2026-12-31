@@ -106,8 +106,8 @@ def test_inverse_gaussian_moment():
     result = gaussian_log_moment_certificate(
         outside, x, sp.S.Zero, sp.S.true, sp.S.true
     )
-    assert result[0] is LimitStatus.UNKNOWN
-    assert result[2].method == "inverse_error_complex_branch_required"
+    assert result[:2] == (LimitStatus.PROVED, -sp.log(2) - sp.EulerGamma / 2)
+    assert result[2].method == "inverse_gaussian_log_moment"
 
 
 def test_bessel_real_root():

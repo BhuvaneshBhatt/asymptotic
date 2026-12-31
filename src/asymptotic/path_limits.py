@@ -75,7 +75,7 @@ def _finite_under_assumptions(value, assumptions):
     if value.is_finite is True:
         return True
     clauses = sp.And.make_args(sp.sympify(assumptions))
-    if sp.Q.finite(value) in clauses:
+    if sp.Q.finite(value) in clauses or sp.Q.real(value) in clauses:
         return True
     replacements = {}
     for clause in sp.And.make_args(sp.sympify(assumptions)):
@@ -111,7 +111,10 @@ def _validate_finite_ray(x, p, d, assumptions=sp.S.true):
         raise ValueError("ray limit requires a fixed finite point")
     if d.has(x) or d.is_finite is not True or d.is_zero is not False:
         raise ValueError("ray must be fixed, finite and proved nonzero")
-    if x.is_real is True and (p.is_real is not True or d.is_real is not True):
+    if x.is_real is True and (
+        (p.is_real is not True and sp.Q.real(p) not in sp.And.make_args(assumptions))
+        or d.is_real is not True
+    ):
         raise ValueError("ray is incompatible with a real variable")
     if x.is_imaginary is True and (
         (p.is_imaginary is not True and p.is_zero is not True)
@@ -302,7 +305,7 @@ def complex_ray_limit(
     else:
         result = _positive_pullback_limit(transformed, u, pulled_assumptions)
     if (
-        result.status is LimitStatus.PROVED
+        getattr(result, "status", None) is LimitStatus.PROVED
         and result.value.has(sp.nan, sp.zoo, sp.oo, -sp.oo)
         and result.value not in (sp.oo, -sp.oo)
     ):
@@ -383,7 +386,11 @@ def path_limit(
     assumptions=True,
     return_result=False,
 ):
-    """Compute a certified limit along the terminal germ of a parametric contour."""
+    """Compute a limit along the terminal germ of a parametric contour.
+
+    The terminal germ must approach the stated point and remain in the
+    declared variable domain. An incompatible contour raises ``ValueError``.
+    """
     if not isinstance(path, ParametricContour):
         raise TypeError("path must be a funcprops.ParametricContour")
     e = sp.sympify(expr)
@@ -411,9 +418,24 @@ def path_limit(
     chart = path.gamma.subs(path.parameter, path.upper + sign * u)
     if chart.has(x) or bounded_simplify(chart - p) == 0:
         raise ValueError("path must approach through a nonconstant punctured germ")
-    result = _positive_pullback_limit(
-        transformed, u, sp.sympify(assumptions).subs(x, chart)
-    )
+    pulled_assumptions = sp.sympify(assumptions).subs(x, chart)
+    if (
+        x.is_integer is True
+        or x.is_zero is True
+        or (x.is_real is True and chart.is_real is False)
+        or (x.is_imaginary is True and chart.is_imaginary is False)
+        or (x.is_nonnegative is True and chart.is_negative is True)
+        or (x.is_nonpositive is True and chart.is_positive is True)
+    ):
+        raise ValueError("contour is incompatible with the limit variable domain")
+    from ._symbolic_policy import bounded_limit
+
+    terminal = bounded_limit(chart, u, sp.S.Zero)
+    if terminal is None or certify_identity_equal(terminal, p) is not True:
+        raise ValueError(
+            "contour must tend to the limit point through its terminal germ"
+        )
+    result = _positive_pullback_limit(transformed, u, pulled_assumptions)
     result = _pullback_result(
         e,
         x,

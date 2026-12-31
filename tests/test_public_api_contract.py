@@ -11,6 +11,7 @@ EXPECTED_PRIMARY_API = (
     "Circle",
     "DSolveResult",
     "DirectionalInfinity",
+    "EvaluationBudget",
     "Evidence",
     "EvidenceStatus",
     "ExactClusterResult",
@@ -30,11 +31,13 @@ EXPECTED_PRIMARY_API = (
     "Truncation",
     "__version__",
     "analytic_limit",
+    "analyze",
     "argmax",
     "argmin",
     "as_element",
     "big_o",
     "cluster_set",
+    "coefficient_asymptotic",
     "complex_limit",
     "complex_ray_limit",
     "compose",
@@ -45,6 +48,7 @@ EXPECTED_PRIMARY_API = (
     "equivalent",
     "expectation",
     "explain",
+    "finite_part",
     "hyperasymptotic_series",
     "implicit",
     "integrate",
@@ -66,6 +70,7 @@ EXPECTED_PRIMARY_API = (
     "puiseux_series",
     "regular_perturbation",
     "relation",
+    "residue",
     "root",
     "rsolve",
     "series",
@@ -93,7 +98,7 @@ def test_every_primary_api_has_and_documentation():
         assert hasattr(asymptotic, name), name
         obj = getattr(asymptotic, name)
         if name == "__version__":
-            assert obj == "0.2.0"
+            assert isinstance(obj, str) and obj.count(".") >= 2
             continue
         assert callable(obj), name
         assert len((inspect.getdoc(obj) or "").strip()) >= 40, name

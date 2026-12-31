@@ -28,9 +28,13 @@ def test_spherical_growth(expression, expected):
     assert limit(expression, z, sp.zoo) == expected
 
 
-@pytest.mark.parametrize(
-    "expression", [sp.exp(z), sp.sqrt(1 / z), sp.sqrt(z - sp.Symbol("a"))]
-)
+def test_spherical_exponential_has_conflicting_rays():
+    result = complex_limit(sp.exp(z), z, sp.zoo, return_result=True)
+    assert result.status is LimitStatus.DOES_NOT_EXIST
+    assert {evidence.value for evidence in result.evidence} >= {0, sp.zoo}
+
+
+@pytest.mark.parametrize("expression", [sp.sqrt(1 / z), sp.sqrt(z - sp.Symbol("a"))])
 def test_spherical_decline(expression):
     assert (
         complex_limit(expression, z, sp.zoo, return_result=True).status

@@ -11,16 +11,19 @@ from .algebra import as_element
 from .analytic_limits import SquareWave, analytic_limit
 from .calculus import truncate
 from .cluster_limits import Circle, ExactClusterResult, cluster_set
+from .coefficient_asymptotics import coefficient_asymptotic
 from .complex_limits import complex_limit
 from .context import AsymptoticContext
 from .discrete_limits import discrete_limit
 from .dsolve import DSolveResult
+from .evaluation import EvaluationBudget, analyze
 from .evidence import (
     Evidence,
     EvidenceStatus,
 )
 from .fixed_ray_branch_germs import DirectionalInfinity
 from .limits import limit
+from .local_coefficients import finite_part, residue
 from .mathematical_api import (
     compose,
     differentiate,
@@ -78,7 +81,7 @@ from .stratified_expansion import stratified_expand as stratified_series
 from .sums import SumResult
 from .transseries import TransseriesExpansion
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 
 __all__ = [
@@ -87,6 +90,7 @@ __all__ = [
     "DirectionalInfinity",
     "Evidence",
     "EvidenceStatus",
+    "EvaluationBudget",
     "Multiseries",
     "OptimizationResult",
     "ProductResult",
@@ -103,6 +107,7 @@ __all__ = [
     "Truncation",
     "__version__",
     "analytic_limit",
+    "analyze",
     "argmax",
     "argmin",
     "as_element",
@@ -110,6 +115,7 @@ __all__ = [
     "complex_limit",
     "complex_ray_limit",
     "cluster_set",
+    "coefficient_asymptotic",
     "Circle",
     "ExactClusterResult",
     "compose",
@@ -120,6 +126,7 @@ __all__ = [
     "equivalent",
     "expectation",
     "explain",
+    "finite_part",
     "hyperasymptotic_series",
     "implicit",
     "integrate",
@@ -141,6 +148,7 @@ __all__ = [
     "puiseux_series",
     "regular_perturbation",
     "relation",
+    "residue",
     "root",
     "rsolve",
     "series",

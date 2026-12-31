@@ -38,18 +38,66 @@ def analytic_limit(
         raise TypeError("limit variable must be a symbol")
     if point.has(x):
         raise ValueError("limit target must be independent of the approach variable")
-    clauses = sp.And.make_args(sp.sympify(assumptions))
+    assumptions = sp.sympify(assumptions)
+    clauses = sp.And.make_args(assumptions)
+    constrained_chart = assumptions is sp.false or assumptions.has(x)
+    sides = (1,) if direction == "+" else (-1,) if direction == "-" else (1, -1)
+    if x.is_nonnegative is True:
+        sides = tuple(
+            side for side in sides if point.is_positive or (point == 0 and side == 1)
+        )
+    elif x.is_nonpositive is True:
+        sides = tuple(
+            side for side in sides if point.is_negative or (point == 0 and side == -1)
+        )
+    if (
+        expr.func is sp.tan
+        and sides
+        and not constrained_chart
+        and x.is_integer is not True
+        and x.is_real is not False
+    ):
+        phase = expr.args[0]
+        slope = sp.diff(phase, x)
+        half_period = sp.expand_mul(phase.subs(x, point) / sp.pi - sp.S.Half)
+        if (
+            not slope.has(x)
+            and slope.is_real is True
+            and slope.is_finite is True
+            and slope.is_zero is False
+            and (half_period.is_integer is True or sp.Q.integer(half_period) in clauses)
+        ):
+            index = sp.Dummy("tangent_index", integer=True, positive=True)
+            evidence = tuple(
+                LimitEvidence(
+                    "integer_half_period_tangent",
+                    "At an odd half-period tangent is minus the cotangent of "
+                    "the displacement. Its simple pole has the opposite sign "
+                    "from the signed affine displacement.",
+                    ((x, point + side / index),),
+                    -side * sp.sign(slope) * sp.oo,
+                )
+                for side in sides
+            )
+            status = (
+                LimitStatus.PROVED if len(sides) == 1 else LimitStatus.DOES_NOT_EXIST
+            )
+            value = evidence[0].value if len(sides) == 1 else None
+            return _value_or_result(
+                SimultaneousLimitResult(expr, (x,), (point,), status, value, evidence),
+                return_result,
+            )
     if (
         expr == sp.csc(sp.pi * x)
         and (point.is_integer is True or sp.Q.integer(point) in clauses)
         and x.is_integer is not True
         and x.is_real is not False
-        and sp.sympify(assumptions) is not sp.S.false
+        and sides
+        and not constrained_chart
     ):
         from .fixed_ray_branch_germs import DirectionalInfinity
 
         n = sp.Dummy("integer_pole_index", positive=True, integer=True)
-        sides = (1,) if direction == "+" else (-1,) if direction == "-" else (1, -1)
         items = tuple(
             LimitEvidence(
                 "integer_lattice_cosecant_pole",
@@ -131,8 +179,7 @@ def analytic_limit(
         value = None
         clauses = sp.And.make_args(sp.sympify(assumptions))
         if (
-            assumptions is False
-            or sp.sympify(assumptions) is sp.S.false
+            constrained_chart
             or x.is_integer is True
             or x.is_real is False
             or point.has(x)
@@ -256,3 +303,113 @@ def square_wave_certificate(expr, x, point, domain, assumptions):
     if all(i.value == items[0].value for i in items):
         return LimitStatus.PROVED, items[0].value, tuple(items)
     return LimitStatus.DOES_NOT_EXIST, None, tuple(items)
+
+
+def analytic_radial_pole(expr, variables, target, domain, assumptions, functions):
+    """Certify a positive radial pole on the nonzero analytic-center fiber.
+
+    The caller supplies the analytic heads. A centered Euclidean radius to
+    a fixed positive power is nonzero off the target. A polynomial numerator
+    in analytic values at affine coordinates is continuous. A zero center
+    requires derivative data and is outside this certificate.
+    """
+    from ._polynomial_bounds import bounded_degree
+    from ._symbolic_policy import bounded_assumption_entails
+    from .fixed_ray_branch_germs import DirectionalInfinity
+    from .proof_obligations import ObligationKind, ProofObligation
+
+    if (
+        len(variables) < 2
+        or len(variables) != len(target)
+        or domain is not sp.true
+        or assumptions is sp.false
+        or assumptions.has(*variables)
+        or sp.count_ops(expr) > 60
+        or any(
+            v.assumptions0
+            not in (
+                sp.Symbol(v.name).assumptions0,
+                sp.Symbol(v.name, real=True).assumptions0,
+            )
+            for v in variables
+        )
+        or any(
+            p.is_real is not True or p.is_finite is not True or p.has(*variables)
+            for p in target
+        )
+    ):
+        return None
+    numerator, denominator = expr.as_numer_denom()
+    radius = sum((v - p) ** 2 for v, p in zip(variables, target, strict=True))
+    base, exponent = denominator.as_base_exp()
+    if base != radius or exponent.is_Rational is not True or exponent <= 0:
+        return None
+    names = {item if isinstance(item, str) else item.__name__ for item in functions}
+    calls = numerator.atoms(AppliedUndef)
+    if not calls or any(
+        call.func.__name__ not in names
+        or any(bounded_degree(arg, variables, 1) is None for arg in call.args)
+        for call in calls
+    ):
+        return None
+    center = dict(zip(variables, target, strict=True))
+    markers = {call: sp.Dummy("declared_analytic_value") for call in calls}
+    model = numerator.xreplace(markers)
+    generators = (*variables, *markers.values())
+    if bounded_degree(model, generators, 8) is None or any(
+        coefficient.is_finite is not True
+        for coefficient in sp.Poly(model, *generators).coeffs()
+    ):
+        return None
+    images = {call: call.subs(center, simultaneous=True) for call in calls}
+    if any(
+        arg.is_finite is not True for value in images.values() for arg in value.args
+    ):
+        return None
+    constant = numerator.subs(center, simultaneous=True)
+    condition = sp.Ne(constant, 0)
+    if (
+        condition is sp.false
+        or bounded_assumption_entails(sp.Not(condition), assumptions) is True
+    ):
+        return None
+    value = DirectionalInfinity(constant / sp.Abs(constant))
+    evidence = LimitEvidence(
+        "analytic_radial_pole",
+        "The declared analytic calls are continuous at the affine image "
+        "centers. A nonzero limiting numerator fixes the divergent quotient's "
+        "direction because the punctured radial denominator is positive.",
+    )
+    known = (
+        condition is sp.true
+        or bounded_assumption_entails(condition, assumptions) is True
+    )
+    if known:
+        return SimultaneousLimitResult(
+            expr,
+            variables,
+            target,
+            LimitStatus.PROVED,
+            value,
+            (evidence,),
+            variables,
+            domain,
+        )
+    return SimultaneousLimitResult(
+        expr,
+        variables,
+        target,
+        LimitStatus.UNKNOWN,
+        evidence=(evidence,),
+        reduced_variables=variables,
+        domain=domain,
+        conditional_value=value,
+        condition=condition,
+        obligations=(
+            ProofObligation(
+                ObligationKind.PARAMETER_ORDER,
+                "Resolve the center value. The zero fiber requires angular Taylor data.",
+                expression=str(condition),
+            ),
+        ),
+    )

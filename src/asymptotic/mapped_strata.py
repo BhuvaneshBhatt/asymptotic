@@ -7,6 +7,7 @@ from typing import Any
 
 import sympy as sp
 
+from ._semialg_backend import call_semialg
 from .local_strata import FrontierIncidenceComplex, as_local_stratum
 
 
@@ -143,7 +144,8 @@ def _image_formula(mapping: StratumMap, source_formula: sp.Expr):
         from semialg import quantifier_eliminate
 
         return sp.simplify(
-            quantifier_eliminate(
+            call_semialg(
+                quantifier_eliminate,
                 formula,
                 quantifiers=[*(("exists", v) for v in eliminated)],
                 variables=(*mapping.target_variables, *eliminated),
@@ -221,7 +223,9 @@ def induced_frontier_map(
             try:
                 from semialg import region_dimension
 
-                dim = int(region_dimension(formula, mapping.target_variables))
+                dim = int(
+                    call_semialg(region_dimension, formula, mapping.target_variables)
+                )
             except (
                 ImportError,
                 ModuleNotFoundError,

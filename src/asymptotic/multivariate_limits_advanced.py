@@ -11,6 +11,7 @@ import functools
 import sympy as sp
 
 from ._power_simplify import analytic_powsimp
+from ._semialg_backend import call_semialg
 from ._symbolic_policy import bounded_ask, bounded_limit, bounded_solve_one
 from .coverage import CoverageCertificate, coverage_certificate
 from .multivariate_limit_models import (
@@ -523,6 +524,8 @@ def relative_limit(expr, variables, target, *, domain, return_result=False):
 
 def _normalize_extended_target(variables, target):
     if isinstance(target, dict):
+        if set(target) != set(variables):
+            raise ValueError("target mapping must contain exactly the limit variables")
         target = tuple(sp.sympify(target[v]) for v in variables)
     elif len(variables) == 1 and not isinstance(target, (tuple, list, sp.Tuple)):
         target = (sp.sympify(target),)
@@ -530,6 +533,8 @@ def _normalize_extended_target(variables, target):
         target = tuple(map(sp.sympify, target))
     if len(target) != len(variables):
         raise ValueError("target dimension must match variables")
+    if any(p.has(*variables) for p in target):
+        raise ValueError("limit target must be independent of the approach variables")
     from .fixed_ray_branch_germs import DirectionalInfinity
 
     normalized = []
@@ -663,7 +668,7 @@ def _semialgebraic_map_graph(expressions, variables, image_variables):
                 clauses.append(sp.Eq(sp.expand(z**2 * den - num), 0))
                 continue
         try:
-            graph = semialgebraic_function_graph(expression, z)
+            graph = call_semialg(semialgebraic_function_graph, expression, z)
         except UnsupportedFunctionGraph:
             return None
         except (TypeError, ValueError, NotImplementedError, RuntimeError):
@@ -718,7 +723,7 @@ def _accumulating_image_strata(formula, image_variables, image_target):
     for stratum in _dnf_strata(formula):
         try:
             accumulating = bool(
-                point_in_closure(stratum, image_target, image_variables)
+                call_semialg(point_in_closure, stratum, image_target, image_variables)
             )
         except (
             ArithmeticError,
@@ -799,7 +804,8 @@ def _project_image_branch(formula, image_variables, eliminated):
         return sp.simplify(reduced)
     try:
         return sp.simplify(
-            quantifier_eliminate(
+            call_semialg(
+                quantifier_eliminate,
                 reduced,
                 quantifiers=[*(("exists", variable) for variable in remaining)],
                 variables=(*image_variables, *remaining),
@@ -847,7 +853,8 @@ def _planned_image_projection(source_formula, image_variables, eliminated):
     try:
         from semialg import quantifier_eliminate
 
-        result = quantifier_eliminate(
+        result = call_semialg(
+            quantifier_eliminate,
             reduced,
             quantifiers=[*(("exists", variable) for variable in remaining)],
             variables=(*image_variables, *remaining),
@@ -1446,7 +1453,7 @@ def correlated_directional_outer_cluster_set(expr, variables, target, *, domain=
     try:
         from semialg import angular_map_image, structured_proof_diagnostics
 
-        image = angular_map_image((directional,), u)
+        image = call_semialg(angular_map_image, (directional,), u)
     except (
         ImportError,
         AttributeError,
@@ -1467,14 +1474,14 @@ def correlated_directional_outer_cluster_set(expr, variables, target, *, domain=
         from semialg import implies
 
         same = (
-            implies(image.formula, canonical) is True
-            and implies(canonical, image.formula) is True
+            call_semialg(implies, image.formula, canonical) is True
+            and call_semialg(implies, canonical, image.formula) is True
         )
     except (ImportError, TypeError, ValueError, NotImplementedError):
         same = sp.simplify(sp.Equivalent(image.formula, canonical)) is sp.S.true
     if not same:
         return None
-    trace = structured_proof_diagnostics(image)
+    trace = call_semialg(structured_proof_diagnostics, image)
     coverage = CoverageCertificate.complete(
         "semialg_correlated_directional_outer_image",
         "exact correlated angular image is [-1,1]; radial and angular coordinates independently cover the punctured ball",
@@ -1772,11 +1779,14 @@ def _semialgebraic_angular_vector_image(expressions, angular_variables):
     try:
         from semialg import angular_map_image, structured_proof_diagnostics
 
-        exact = angular_map_image(
-            expressions, angular_variables, image_variables=image_variables
+        exact = call_semialg(
+            angular_map_image,
+            expressions,
+            angular_variables,
+            image_variables=image_variables,
         )
         if exact.certified:
-            trace = structured_proof_diagnostics(exact)
+            trace = call_semialg(structured_proof_diagnostics, exact)
             provider = "semialg:" + ">".join(trace.steps)
             return (
                 _condition_set(image_variables, exact.formula),
@@ -2349,9 +2359,10 @@ def _radial_leading_value(expr, variables, target, weight, r, angular):
     )
     shifted = chart.transform(expr)
     try:
-        value = sp.simplify(
-            bounded_limit(shifted, r, 0, direction="+", allow_general=True)
-        )
+        raw = bounded_limit(shifted, r, 0, direction="+", allow_general=True)
+        if raw is None:
+            return None
+        value = sp.simplify(raw)
     except (NotImplementedError, ValueError, TypeError, RecursionError):
         return None
     if value.has(sp.oo, -sp.oo, sp.zoo, sp.nan):
@@ -2415,6 +2426,75 @@ def _on_unit_sphere(expr, angular):
     return sp.simplify(expr.subs(sphere_sum, 1))
 
 
+def _homogeneous_spherical_cover(expressions, variables, target, domain):
+    """Prove coverage by the ordinary sphere for a continuous degree-zero map."""
+    coordinates = tuple(zip(variables, target, strict=True))
+    domain_atoms = () if domain is sp.S.true else sp.And.make_args(domain)
+    if any(
+        not isinstance(atom, (sp.Equality, sp.GreaterThan, sp.LessThan))
+        or not any(
+            (atom.lhs, atom.rhs) in ((variable, center), (center, variable))
+            for variable, center in coordinates
+        )
+        for atom in domain_atoms
+    ):
+        return False
+    if not all(expr.is_rational_function(*variables) for expr in expressions):
+        return False
+    radius = sp.Dummy("spherical_radius", positive=True)
+    angular = tuple(sp.Dummy("spherical_direction", real=True) for _ in variables)
+    substitution = {
+        variable: center + radius * direction
+        for variable, center, direction in zip(variables, target, angular, strict=True)
+    }
+    for expr in expressions:
+        if any(isinstance(atom, sp.Equality) for atom in domain_atoms):
+            # A closed coordinate slice can lie entirely in a removable hole.
+            # Check the original denominator before using the simplified map.
+            original_denominator = expr.as_numer_denom()[1].xreplace(substitution)
+            terms = sp.Poly(original_denominator, radius).terms()
+            if (
+                len(terms) != 1
+                or _on_unit_sphere(terms[0][1], angular).is_zero is not False
+            ):
+                return False
+        spherical = sp.cancel(expr.xreplace(substitution))
+        if spherical.has(radius):
+            return False
+        _, denominator = _on_unit_sphere(spherical, angular).as_numer_denom()
+        if denominator.is_zero is not False:
+            return False
+    return True
+
+
+def _squared_angular_interval(angular_domain, angular):
+    """Project coordinate sign constraints on the circle to the first square."""
+    signs = {coordinate: {-1, 0, 1} for coordinate in angular}
+    atoms = () if angular_domain is sp.S.true else sp.And.make_args(angular_domain)
+    for atom in atoms:
+        if not getattr(atom, "is_Relational", False):
+            return None
+        if atom.rhs == 0 and atom.lhs in signs:
+            coordinate = atom.lhs
+        elif atom.lhs == 0 and atom.rhs in signs:
+            coordinate = atom.rhs
+        else:
+            return None
+        signs[coordinate] = {
+            sign
+            for sign in signs[coordinate]
+            if atom.xreplace({coordinate: sp.Integer(sign)}) is sp.S.true
+        }
+    projected = sp.Interval(0, 1)
+    for coordinate, zero_at in zip(angular, (0, 1), strict=True):
+        allowed = signs[coordinate]
+        if not (allowed - {0}):
+            projected &= sp.FiniteSet(zero_at) if allowed else sp.S.EmptySet
+        elif 0 not in allowed:
+            projected -= sp.FiniteSet(zero_at)
+    return projected
+
+
 def _semialgebraic_limiting_image(expressions, angular, angular_domain):
     """Project a finite algebraic angular map over a semialgebraic angular domain."""
     expressions = tuple(_on_unit_sphere(e, angular) for e in expressions)
@@ -2432,24 +2512,16 @@ def _semialgebraic_limiting_image(expressions, angular, angular_domain):
                 parameterized = []
                 break
             parameterized.append(candidate)
-        sign_only_domain = angular_domain in (sp.S.true, True)
-        if not sign_only_domain:
-            atoms = (
-                angular_domain.args
-                if isinstance(angular_domain, sp.And)
-                else (angular_domain,)
-            )
-            sign_only_domain = all(
-                getattr(a, "is_Relational", False)
-                and (a.lhs in angular or a.rhs in angular)
-                and (a.lhs == 0 or a.rhs == 0)
-                for a in atoms
-            )
-        if parameterized and sign_only_domain:
-            image = sp.ImageSet(
-                sp.Lambda(t, sp.Tuple(*parameterized)), sp.Interval(0, 1)
-            )
-            return image, sp.S.true, "even_2d_sphere_parameterization"
+        if parameterized:
+            interval = _squared_angular_interval(angular_domain, angular)
+            if interval is not None and interval is not sp.S.EmptySet:
+                mapping = sp.Lambda(t, sp.Tuple(*parameterized))
+                image = (
+                    sp.FiniteSet(*(mapping(value) for value in interval))
+                    if isinstance(interval, sp.FiniteSet)
+                    else sp.ImageSet(mapping, interval)
+                )
+                return image, sp.S.true, "even_2d_sphere_parameterization"
     # Exact higher-dimensional stereographic chart.  For an unrestricted
     # sphere this preserves the *joint* image without coordinate-wise bounds or
     # QE: R^(n-1) covers the sphere minus one pole, which is added explicitly.
@@ -2699,6 +2771,16 @@ def joint_cluster_geometry(expressions, variables, target, *, domain=True):
     weights = set(rays)
     if not weights:
         weights = {(1,) * len(variables)}
+    if _homogeneous_spherical_cover(expressions, variables, target, sp.sympify(domain)):
+        # The continuous map on the closed angular domain has a closed image.
+        # Unequal weights only approach directions already covered by this sphere.
+        weight = (1,) * len(variables)
+        weights = {weight}
+        coverage = CoverageCertificate.complete(
+            "homogeneous_spherical_cover",
+            "A continuous degree-zero map takes all its local values on the closed unit angular domain.",
+            (weight,),
+        )
     pieces, strata, failed = [], [], []
     for weight in sorted(weights, key=lambda w: (sum(w), w)):
         osc = _oscillatory_lift(expressions, variables, target, weight, domain)

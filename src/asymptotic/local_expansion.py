@@ -9,12 +9,14 @@ for the conclusion being drawn.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 
 import sympy as sp
+from funcprops import normalize_assumptions
 from sympy.core.function import PoleError
 
+from ._series_germ import prepare_series_germ
 from ._symbolic_policy import bounded_limit
 
 
@@ -51,6 +53,7 @@ class LocalExpansion:
     depth: int
     provider: str
     certificate: ExpansionCertificate | None = None
+    conditions: tuple[sp.Basic, ...] = ()
 
 
 ExpansionProvider = Callable[[sp.Expr, sp.Symbol, sp.Expr, int], LocalExpansion | None]
@@ -68,6 +71,29 @@ def _series_expansion(
 ) -> LocalExpansion | None:
     """Build an exact SymPy series prefix and retain its order term."""
     try:
+        from .special_function_tail_corrections import (
+            lambert_series_model,
+            requires_lambert_series,
+        )
+
+        if expr.has(sp.LambertW) and requires_lambert_series(expr, variable, point):
+            if point.is_finite is not True:
+                return None
+            radius = sp.Dummy("local_lambert_displacement", positive=True)
+            local = expr.subs(variable, point + radius)
+            model = lambert_series_model(local, radius, depth)
+            if model is None:
+                return None
+            series = sp.series(model, radius, 0, depth)
+            return LocalExpansion(
+                expr,
+                variable,
+                point,
+                series.removeO().subs(radius, variable - point),
+                (variable - point) ** depth,
+                depth,
+                "lambert_inverse_jet",
+            )
         series = sp.series(expr, variable, point, depth)
     except (TypeError, ValueError, NotImplementedError, PoleError, RecursionError):
         return None
@@ -82,7 +108,12 @@ def _series_expansion(
 
 
 def local_series(
-    expr: sp.Expr, variable: sp.Symbol, point: sp.Expr = 0, *, depth: int = 4
+    expr: sp.Expr,
+    variable: sp.Symbol,
+    point: sp.Expr = 0,
+    *,
+    depth: int = 4,
+    assumptions: sp.Basic = sp.S.true,
 ) -> LocalExpansion | None:
     """Expand a scalar local germ after exact algebraic cancellation.
 
@@ -91,7 +122,19 @@ def local_series(
     and sums are expanded as a whole and equal singular monomials cancel before
     valuation.
     """
-    expr = sp.sympify(expr)
+    original = sp.sympify(expr)
+    expr, point, conditions, reason = prepare_series_germ(
+        original, variable, sp.sympify(point), normalize_assumptions(assumptions)
+    )
+    if reason is not None:
+        return None
+    expansion = _local_series(expr, variable, point, depth)
+    if expansion is not None and (conditions or original != expr):
+        expansion = replace(expansion, expression=original, conditions=conditions)
+    return expansion
+
+
+def _local_series(expr, variable, point, depth):
     if point == sp.oo:
         from .uniform_integration import uniform_composite_expansion
 

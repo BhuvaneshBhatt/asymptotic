@@ -32,6 +32,63 @@ def spherical_growth_certificate(expr, x):
     )
 
 
+def spherical_exponential_conflict(expr, z):
+    """Certify spherical nonexistence for nonzero rational times exponential.
+
+    The exponent must be a nonconstant polynomial with a known nonzero
+    leading coefficient. Rotating the ray by pi/degree reverses that term.
+    """
+    if (
+        not expr.has(sp.exp)
+        or expr.has(sp.Float)
+        or sp.count_ops(expr) > 50
+        or expr.free_symbols - {z}
+    ):
+        return None
+    factors = sp.Mul.make_args(expr)
+    exponentials = [factor for factor in factors if factor.func is sp.exp]
+    if len(exponentials) != 1:
+        return None
+    exponential = exponentials[0]
+    exponent = exponential.args[0]
+    rational = sp.Mul(*(factor for factor in factors if factor != exponential))
+    numerator, denominator = rational.as_numer_denom()
+    if any(
+        bounded_degree(part, (z,), 12) is None
+        for part in (exponent, numerator, denominator)
+    ):
+        return None
+    phase, top, bottom = (
+        sp.Poly(part, z) for part in (exponent, numerator, denominator)
+    )
+    if phase.degree() < 1 or any(
+        polynomial.LC().is_zero is not False
+        or any(c.is_finite is not True for c in polynomial.all_coeffs())
+        for polynomial in (phase, top, bottom)
+    ):
+        return None
+    degree, leading = phase.degree(), phase.LC()
+    growth_ray = (sp.conjugate(leading) / sp.Abs(leading)) ** (sp.S.One / degree)
+    decay_ray = growth_ray * sp.exp(sp.I * sp.pi / degree)
+    n = sp.Dummy("spherical_index", integer=True, positive=True)
+    statement = (
+        "On this ray the real leading exponent has a strict sign and dominates "
+        "all lower powers. The rational factor has a nonzero leading power and "
+        "avoids its finitely many poles eventually. The exponential controls "
+        "the modulus in the spherical codomain."
+    )
+    return (
+        LimitStatus.DOES_NOT_EXIST,
+        None,
+        tuple(
+            LimitEvidence(
+                "spherical_exponential_ray", statement, ((z, ray * n),), value
+            )
+            for ray, value in ((growth_ray, sp.zoo), (decay_ray, sp.S.Zero))
+        ),
+    )
+
+
 def imaginary_tail_certificate(expr, x, direction):
     """Use attained circular phases or fixed-order Bessel decay on one axis."""
     height = sp.im(direction)

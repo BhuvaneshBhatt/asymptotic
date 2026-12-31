@@ -7,13 +7,14 @@ import sympy as sp
 from .compact_limit_germs import answer
 
 
-def analytic_jet(expr, variable, order=8):
+def analytic_jet(expr, variable, order=8, *, parameters=()):
     """Return a bounded Taylor jet at zero, or decline an unverified germ.
 
     The accepted functions are analytic on a neighborhood of their checked
     centers. Truncated polynomial arithmetic avoids repeatedly expanding the
     original quotient or asking a general series engine to discover its scale.
-    Every accepted jet has remainder O(variable**(order + 1)).
+    Every accepted jet has remainder O(variable**(order + 1)). Explicit
+    parameters are held fixed during this expansion.
     """
     zero = (sp.S.Zero,) * (order + 1)
 
@@ -68,7 +69,16 @@ def analytic_jet(expr, variable, order=8):
             for _ in range(n):
                 result = multiply(result, base)
             return result
-        if e.func not in (sp.gamma, sp.polygamma, sp.exp, sp.log, sp.sin, sp.cos):
+        if e.func not in (
+            sp.gamma,
+            sp.polygamma,
+            sp.exp,
+            sp.log,
+            sp.sin,
+            sp.cos,
+            sp.tan,
+            sp.atan,
+        ):
             return None
         argument = e.args[-1]
         value = jet(argument)
@@ -119,18 +129,41 @@ def analytic_jet(expr, variable, order=8):
             return compose(
                 delta, [sp.exp(center) / sp.factorial(k) for k in range(order + 1)]
             )
-        if center != 0:
-            return None
+        if e.func is sp.atan:
+            if center != 0:
+                return None
+            return compose(
+                delta,
+                [
+                    sp.Rational((-1) ** (k // 2), k) if k % 2 else sp.S.Zero
+                    for k in range(order + 1)
+                ],
+            )
+        if e.func is sp.tan:
+            if center != 0:
+                return None
+            # The odd Taylor coefficients of tangent are given by Bernoulli numbers.
+            return compose(
+                delta,
+                [
+                    (-1) ** (k // 2)
+                    * 2 ** (k + 1)
+                    * (2 ** (k + 1) - 1)
+                    * sp.bernoulli(k + 1)
+                    / sp.factorial(k + 1)
+                    if k % 2
+                    else sp.S.Zero
+                    for k in range(order + 1)
+                ],
+            )
         coefficients = [
-            (sp.sin(k * sp.pi / 2) if e.func is sp.sin else sp.cos(k * sp.pi / 2))
-            / sp.factorial(k)
-            for k in range(order + 1)
+            e.func(center + k * sp.pi / 2) / sp.factorial(k) for k in range(order + 1)
         ]
         return compose(delta, coefficients)
 
     if order < 1 or order > 8 or sp.count_ops(expr) > 220:
         return None
-    if expr.free_symbols - {variable}:
+    if expr.free_symbols - {variable, *parameters}:
         return None
     return jet(expr)
 

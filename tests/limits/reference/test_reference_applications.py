@@ -30,7 +30,8 @@ def test_application_directions():
             if not row.get("applications"):
                 assert "unbound_argument(" not in row["expression"]
             assert all(
-                "unbound_argument(" not in child["expression"]
+                "unbound_argument("
+                not in child.get("expression", row.get("expression", ""))
                 for child in row.get("applications", [])
             )
 

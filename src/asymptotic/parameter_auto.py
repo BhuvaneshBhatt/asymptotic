@@ -8,7 +8,7 @@ from typing import TypeVar
 import sympy as sp
 from funcprops import PropertyProvenance, entails, normalize_assumptions
 
-from ._symbolic_policy import bounded_solve_one
+from ._symbolic_policy import bounded_assumption_entails, bounded_solve_one
 from .canonical import canonical_key
 from .stratification import AsymptoticStratification, evaluate_parameter_strata
 
@@ -85,7 +85,8 @@ def _equality_substitutions(
 ) -> dict[sp.Symbol, sp.Expr]:
     params = tuple(parameters)
     substitutions = {}
-    for clause in sp.And.make_args(normalize_assumptions(assumptions)):
+    assumptions = normalize_assumptions(assumptions)
+    for clause in sp.And.make_args(assumptions):
         if not isinstance(clause, sp.Equality):
             continue
         lhs = sp.sympify(clause.lhs).subs(substitutions)
@@ -96,32 +97,34 @@ def _equality_substitutions(
         if isinstance(rhs, sp.Symbol) and rhs in params and rhs not in lhs.free_symbols:
             substitutions[rhs] = lhs
             continue
-        equation = sp.expand(lhs - rhs)
-        candidates = [
-            p for p in params if p in equation.free_symbols and p not in substitutions
-        ]
-        for parameter in candidates:
-            # Most generated strata are affine equalities.  Solve those
-            # directly instead of invoking SymPy's general equation solver.
-            coefficient = sp.expand(equation).coeff(parameter)
-            remainder = sp.expand(equation - coefficient * parameter)
-            if (
-                coefficient != 0
-                and parameter not in coefficient.free_symbols
-                and parameter not in remainder.free_symbols
-            ):
-                solution = sp.cancel(-remainder / coefficient)
-                substitutions[parameter] = solution.subs(substitutions)
-                break
-            # Retain a conservative fallback only for small nonlinear clauses.
-            if sp.count_ops(equation) > 20:
+        equation = lhs - rhs
+        if sp.count_ops(equation) > 20:
+            continue
+        for parameter in params:
+            if parameter not in equation.free_symbols or parameter in substitutions:
                 continue
+            try:
+                polynomial = sp.Poly(equation, parameter)
+            except sp.PolynomialError:
+                continue
+            leading = polynomial.LC()
+            # A unique generic solution need not cover a fiber where the
+            # degree drops. Substitution requires the leading term to survive.
+            if (
+                leading.is_zero is not False
+                and bounded_assumption_entails(sp.Ne(leading, 0), assumptions)
+                is not True
+            ):
+                continue
+            if polynomial.degree() == 1:
+                substitutions[parameter] = sp.cancel(-polynomial.TC() / leading)
+                break
             solutions = bounded_solve_one(equation, parameter) or ()
             if (
                 len(solutions) == 1
                 and parameter not in sp.sympify(solutions[0]).free_symbols
             ):
-                substitutions[parameter] = sp.sympify(solutions[0]).subs(substitutions)
+                substitutions[parameter] = sp.sympify(solutions[0])
                 break
     return substitutions
 

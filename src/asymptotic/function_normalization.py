@@ -135,6 +135,23 @@ def normalize_functions(expr, variables, target, assumptions=sp.S.true):
             and _regular_composition(argument, variables, target) == 0
         ):
             replacements[atom] = argument
+    for atom in expr.atoms(sp.frac):
+        argument = atom.args[0]
+        if (
+            argument.is_nonnegative is True
+            and _regular_composition(argument, variables, target) == 0
+        ):
+            replacements[atom] = argument
+    for atom in expr.atoms(sp.Mod):
+        argument, modulus = atom.args
+        at = _regular_composition(modulus, variables, target)
+        if (
+            argument.is_nonnegative is True
+            and at is not None
+            and at.is_positive is True
+            and _regular_composition(argument, variables, target) == 0
+        ):
+            replacements[atom] = argument
     if len(variables) > 1 and len(variables) == len(target):
         point_condition = sp.And(
             *(sp.Eq(v, p) for v, p in zip(variables, target, strict=True))

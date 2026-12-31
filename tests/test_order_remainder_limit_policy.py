@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 import sympy as sp
 
-from asymptotic import order_expansion
+import asymptotic.order_expansion as order_expansion
 
 
-def test_order_remainder_uses_bounded_limit(monkeypatch):
+def test_order_remainder_uses_bounded_limit():
     epsilon = sp.Symbol("epsilon", positive=True)
     calls = []
 
@@ -16,8 +18,10 @@ def test_order_remainder_uses_bounded_limit(monkeypatch):
         calls.append((expr, variable, point, direction))
         return sp.S.Zero
 
-    monkeypatch.setattr(order_expansion, "bounded_limit", limit_policy)
-    result = order_expansion.expand_to_order(sp.exp(epsilon), epsilon, point=0, order=0)
+    with patch.object(order_expansion, "bounded_limit", limit_policy):
+        result = order_expansion.expand_to_order(
+            sp.exp(epsilon), epsilon, point=0, order=0
+        )
 
     assert result.is_complete_through(0)
     assert result.truncate() == 1
@@ -28,11 +32,12 @@ def test_order_remainder_uses_bounded_limit(monkeypatch):
     assert sp.simplify(quotient - variable) == 0
 
 
-def test_order_remainder_fails_closed_when_limit_budget_declines(monkeypatch):
+def test_order_remainder_fails_closed_when_limit_budget_declines():
     epsilon = sp.Symbol("epsilon", positive=True)
-    monkeypatch.setattr(order_expansion, "bounded_limit", lambda *args, **kwargs: None)
-
-    result = order_expansion.expand_to_order(sp.exp(epsilon), epsilon, point=0, order=0)
+    with patch.object(order_expansion, "bounded_limit", return_value=None):
+        result = order_expansion.expand_to_order(
+            sp.exp(epsilon), epsilon, point=0, order=0
+        )
 
     assert result.status == "unknown"
     assert result.expression is None
@@ -42,13 +47,12 @@ def test_order_remainder_fails_closed_when_limit_budget_declines(monkeypatch):
         result.truncate()
 
 
-def test_order_remainder_rejects_nonzero_limit(monkeypatch):
+def test_order_remainder_rejects_nonzero_limit():
     epsilon = sp.Symbol("epsilon", positive=True)
-    monkeypatch.setattr(
-        order_expansion, "bounded_limit", lambda *args, **kwargs: sp.S.One
-    )
-
-    result = order_expansion.expand_to_order(sp.exp(epsilon), epsilon, point=0, order=0)
+    with patch.object(order_expansion, "bounded_limit", return_value=sp.S.One):
+        result = order_expansion.expand_to_order(
+            sp.exp(epsilon), epsilon, point=0, order=0
+        )
 
     assert result.status == "unknown"
     assert "remainder does not vanish" in (result.reason or "")

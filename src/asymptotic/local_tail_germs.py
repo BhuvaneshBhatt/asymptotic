@@ -38,6 +38,7 @@ def fixed_finite(e):
         {
             s: sp.Dummy("finite_parameter", complex=True, finite=True)
             for s in e.free_symbols
+            if s.is_finite is not True
         }
     )
     return chart.is_finite is True
@@ -63,6 +64,57 @@ def rational_order(e, x):
     if c.is_zero is not False:
         return None
     return kn - kd, c
+
+
+def real_endpoint_charts(x, point, domain, t):
+    """Parameterize the admitted sides by t->0+ for simple real domains."""
+    if domain is sp.S.false or not any(
+        x.assumptions0 == sp.Symbol(x.name, **flags).assumptions0
+        for flags in (
+            {},
+            *(
+                {key: True}
+                for key in (
+                    "real",
+                    "positive",
+                    "negative",
+                    "nonnegative",
+                    "nonpositive",
+                    "nonzero",
+                )
+            ),
+        )
+    ):
+        return ()
+    if point is sp.oo:
+        return (1 / t,) if domain is sp.S.true and x.is_nonpositive is not True else ()
+    if point is -sp.oo:
+        return (-1 / t,) if domain is sp.S.true and x.is_nonnegative is not True else ()
+    if point.is_real is not True or point.is_finite is not True:
+        return ()
+    domain_sides = (
+        (1, -1)
+        if domain is sp.S.true
+        else (1,)
+        if domain == (x > point)
+        else (-1,)
+        if domain == (x < point)
+        else ()
+    )
+    return tuple(
+        point + side * t
+        for side in domain_sides
+        if (
+            x.is_nonnegative is not True
+            or point.is_positive is True
+            or (point == 0 and side == 1)
+        )
+        and (
+            x.is_nonpositive is not True
+            or point.is_negative is True
+            or (point == 0 and side == -1)
+        )
+    )
 
 
 def analytic_origin(e, x):

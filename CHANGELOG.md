@@ -1,3 +1,16 @@
+## Version 0.2.2
+
+This release expands exact symbolic analysis, adds tools for inspecting and controlling difficult calculations, and improves reliability and speed of existing workflows.
+
+- Add exact methods for more univariate and simultaneous multivariate limits, including branch boundaries, singular approaches, log and trig poles, and special-function cancellations. Strengthen domain and parameter checks around SymPy fallbacks.
+- For probability and expectation, correct moving intervals, conditioning, quantiles, and support boundaries. Add certified conditional-tail ratios, shrinking-window expansions, and Poisson lattice windows, with finite-input error bounds for supported cases.
+- Add new functions `finite_part`, `residue`, and `coefficient_asymptotic` for local expansions and generating functions. Add cooperative per-call budgets and proof-stage diagnostics through `EvaluationBudget`, `analyze`, and `limit`.
+- Add Gaussian endpoint transitions, quartic saddles with quadratic and linear controls, and Airy and Airy-prime formulas for supported cubic phases. Supported exact Gaussian and quartic models carry explicit finite error bounds when truncated.
+- Reduce repeated work in repeated-root recurrence lifting, finite-point cutoff expansions, and multivariate Taylor cancellation. Benchmarks measured ~9.7× speedup for recurrence workload and 8.4× speedup for cutoff workload.
+- Expand regression coverage, reference cases, API guides, and executable examples. The last full code validation passed 3,102 tests, all 150 limit challenge examples, and all 4,828 executable reference cases.
+- Check rational integrals for interior and endpoint poles, including in expectation and Riemann-sum routines.
+- Add exact fallbacks when semialg cannot certify a CAD step or the native Gröbner backend is unavailable. Support the certificate-returning optimizer interface in symbopt 0.2.
+
 ## Version 0.2.1
 
 - Added optional `multiseries(..., order=0)` to compute Laurent-logarithmic contributions through the inclusive algebraic degree, rather than asking for an arbitrary number of nonzero terms.

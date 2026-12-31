@@ -6,6 +6,42 @@ import sympy as sp
 from sympy.core.function import ArgumentIndexError
 
 
+class EllipticTheta(sp.Function):
+    """Jacobi theta function with index, argument, and nome."""
+
+    nargs = 3
+
+
+class BarnesG(sp.Function):
+    """Barnes G-function satisfying G(z+1)=Gamma(z)*G(z) and G(1)=1."""
+
+    nargs = 1
+
+
+class QPolyGamma(sp.Function):
+    """Derivative of order n+1 of the logarithm of the q-gamma function."""
+
+    nargs = 3
+
+
+class QPochhammer(sp.Function):
+    """Infinite q-shifted factorial, the product of 1-a*q**k for k>=0."""
+
+    nargs = 2
+
+
+class RiemannSiegelZ(sp.Function):
+    """Zeta on the critical line with the principal log-gamma phase."""
+
+    nargs = 1
+
+
+class DiracComb(sp.Function):
+    """Unit-period distribution supported at the integers."""
+
+    nargs = 1
+
+
 class StruveH(sp.Function):
     """Symbolic classical Struve function H_nu(z) for asymptotic analysis."""
 

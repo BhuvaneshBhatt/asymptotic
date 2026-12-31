@@ -400,10 +400,12 @@ def _map_branch(
 
     if isinstance(item.series, PuiseuxSeries):
         try:
-            pterms = _extract_terms(mapped_expr, variable)
-            # At infinity conventional presentation uses decreasing powers.
-            if point in (sp.oo, -sp.oo):
-                pterms = tuple(sorted(pterms, key=lambda t: t.exponent, reverse=True))
+            if point not in (0, sp.oo, -sp.oo):
+                pterms = item.series.terms
+            else:
+                pterms = _extract_terms(mapped_expr, variable)
+                if point in (sp.oo, -sp.oo):
+                    pterms = pterms[::-1]
             ram = reduce(_lcm, (int(t.exponent.q) for t in pterms), 1)
             series: SeriesLike = PuiseuxSeries(
                 mapped_expr, variable, point, pterms, ram, item.choice

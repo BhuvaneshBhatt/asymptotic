@@ -568,25 +568,64 @@ def _phase_ratio_series(
     denominator: int,
     order: int,
 ) -> sp.Expr:
-    """Expand ``exp(Phi(n+j)-Phi(n))`` on a ramified local lattice."""
-
+    """Expand ``exp(Phi(n+j)-Phi(n))`` on the chosen ramified lattice."""
     if phase == 0:
         return sp.S.One
-    delta = sp.S.Zero
+    powers = []
     for term in sp.Add.make_args(sp.expand(phase)):
         monomial = _phase_monomial(term, index)
         if monomial is None:
             raise NotImplementedError(
                 "residual replay supports finite sums of power stretched-exponential phases"
             )
-        coefficient, exponent = monomial
-        delta += (
+        powers.append(monomial)
+    if all(
+        exponent < 1
+        and (denominator * exponent).is_Integer
+        and not coefficient.has(sp.Float)
+        for coefficient, exponent in powers
+    ):
+        # The binomial difference starts at k=1. Collect only lattice
+        # degrees below the requested order, so discarded powers are never expanded.
+        delta = {}
+        for coefficient, exponent in powers:
+            offset = int(denominator * exponent)
+            for k in range(1, (order - 1 + offset) // denominator + 1):
+                degree = denominator * k - offset
+                value = coefficient * sp.binomial(exponent, k) * shift**k
+                if value != 0:
+                    delta[degree] = delta.get(degree, sp.S.Zero) + degree * value
+
+        # For F=exp(delta), F'=delta'*F. The constant of delta is zero
+        # because all phase powers are strictly sublinear on this lattice.
+        coefficients = [sp.S.One]
+        weights = sorted(delta.items())
+        for degree in range(1, order):
+            coefficients.append(
+                sp.expand(
+                    sp.Add(
+                        *(
+                            value * coefficients[degree - k]
+                            for k, value in weights
+                            if k <= degree
+                        )
+                    )
+                    / degree
+                )
+            )
+        return sp.Add(*(value * local**k for k, value in enumerate(coefficients)))
+
+    # Preserve upstream expansion for off-lattice expressions and floating
+    # coefficients, whose cancellation depends on the order of arithmetic.
+    delta_expr = sp.S.Zero
+    for coefficient, exponent in powers:
+        delta_expr += (
             coefficient
             * local ** (-denominator * exponent)
             * ((1 + shift * local**denominator) ** exponent - 1)
         )
-    delta = sp.series(delta, local, 0, order).removeO()
-    return sp.series(sp.exp(delta), local, 0, order).removeO()
+    delta_expr = sp.series(delta_expr, local, 0, order).removeO()
+    return sp.series(sp.exp(delta_expr), local, 0, order).removeO()
 
 
 def _normalized_residual_series(

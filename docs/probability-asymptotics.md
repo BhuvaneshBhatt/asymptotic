@@ -23,9 +23,7 @@ For a SymPy joint random variable or `JointDistribution`, a tuple key such as
 `Z[0]`, `Z[1]`. Exact joint reduction is then attempted; an unresolved joint
 problem remains `UNKNOWN` because the custom asymptotic fallback is still
 one-dimensional.
-`condition=pred` forms a conditional expectation using the same probability
-space. Exact multivariate/conditional reductions may therefore succeed even
-when the one-dimensional structural fallback is not applicable.
+`condition=pred` forms a scalar conditional expectation on the original probability space. The numerator is the observable integrated or summed over the event, and the denominator is the event probability. A zero or unresolved conditioning probability yields `UNKNOWN`.
 
 `probability(event, ...)` follows the same convention. The first
 argument is always the event predicate. `bindings=` maps ordinary symbols to
@@ -43,15 +41,31 @@ conditional = probability(
 )
 ```
 
-Exact joint/conditional probability is attempted **before** resolving a single
-random variable. Only the custom density/PMF/Laplace/sum fallback requires a
-single distinguished random variable. This keeps multivariate exact cases
-available without pretending that the package already has a general
-multivariate saddle-probability engine.
+Scalar affine events are reduced on the original distribution's support.
+This includes moving one-sided bounds, intervals, atoms, and Boolean combinations of these events.
+A negative affine slope reverses the comparison. If its sign cannot be established, the result can be `UNKNOWN`.
+Conditional probability uses the joint event divided by the conditioning probability once that probability is proved positive.
+Fixed affine comparisons of independent Gaussian variables can use SymPy's joint reduction.
+
+For a rate-2 exponential observation, an interval with both endpoints moving toward zero retains its exact probability.
+
+```python
+import sympy as sp
+from sympy.stats import Exponential
+from asymptotic import probability
+
+n = sp.Symbol("n", positive=True)
+X = Exponential("X", 2)
+window = probability((X > 1 / n) & (X < 2 / n), parameter=n, method="exact")
+assert window == sp.exp(-2 / n) - sp.exp(-4 / n)
+```
+
+Unresolved endpoint ordering is represented by a guard that assigns zero to an empty interval or integer range.
+For count laws an open endpoint excludes any atom at that boundary.
 
 ## Strategy pipeline
 
-1. **Exact reduction.** Try SymPy's exact expectation/probability machinery.
+1. **Exact reduction.** Try SymPy's exact expectation machinery or a support-aware exact probability reduction.
    If the result can be represented by the package's finite asymptotic algebra,
    retain the exact expression and expose its expansion through `.truncate()`.
    In `auto` mode, an exact special-function result that still hides the
@@ -76,6 +90,66 @@ checks the dominant minima and their local orders, proves polynomially coercive
 infinite tails, and attaches an explicit asymptotic remainder. Such results are
 `CERTIFIED`. Analytic cases outside that theorem class remain `FORMAL`, and
 unsupported reductions remain `UNKNOWN`.
+
+## Directed limits and error bounds
+
+At a finite point, specify `direction="+"` or `direction="-"` to select the approach. The right-hand approach is the default for existing calls. A finite limit requires a non-lattice parameter. For a real finite limit, the dispatcher expands in a positive reciprocal coordinate and reports results in the original parameter. The result records its `point`, `direction`, and any validity `conditions`.
+
+`result.expression` and `result.remainder` describe the same approximation. Use `result.truncation(k)` when taking a shorter prefix. It returns the prefix, its own remainder, and any finite-input bound after adding the discarded terms. `truncate(k)` returns the expression alone. A big-O scale is an eventual bound. When a proof provides a constant and cutoff, `result.error_bound.at(value)` evaluates the absolute error envelope at a point that satisfies the recorded conditions. The envelope covers mathematical truncation error. Roundoff from evaluating its expression numerically requires separate control.
+
+## Conditional tails and expectations
+
+Conditional queries first establish positive conditioning mass on the declared approach. Exact reductions remain available. Where the two reductions support asymptotic analysis, the quotient cancels their common scales and bounds the propagated error using an eventual lower bound for the denominator.
+
+```python
+import sympy as sp
+from sympy.stats import Normal
+from asymptotic import probability
+
+n = sp.Symbol("n", positive=True)
+z = Normal("Z", 0, 1)
+tail = probability(
+    z > sp.sqrt(n) + 1 / sp.sqrt(n),
+    condition=z > sp.sqrt(n),
+    parameter=n,
+    terms=2,
+    return_result=True,
+)
+assert tail.certified
+assert sp.limit(tail.expression, n, sp.oo) == sp.exp(-1)
+```
+
+`log_probability` proves positivity and propagates the relative probability error through the logarithm before truncating. Its status and remainder apply to the returned logarithm. Similarly, `laplace_ratio_asymptotic` certifies division only when its denominator stays away from zero relative to its error scale.
+
+## Shrinking intervals and moving count windows
+
+A shrinking Gaussian or exponential window can be mapped to a fixed unit interval. The same method handles polynomial densities and densities of the form polynomial times an exponential of a polynomial when the phase variation is proved to vanish uniformly. The engine integrates the Taylor polynomial and bounds its error uniformly over that interval. `method="series"` requests this route. Bounded shrinking Gaussian probability windows can select it automatically. Conditional expectations can use the same route for polynomial observables.
+
+```python
+import sympy as sp
+from sympy.stats import Normal, Poisson
+from asymptotic import probability
+
+n = sp.Symbol("n", positive=True, integer=True)
+z = Normal("Z", 0, 1)
+window = probability(
+    (z > 1 / sp.sqrt(n)) & (z < 2 / sp.sqrt(n)),
+    parameter=n, terms=2, return_result=True,
+)
+assert window.certified
+assert sp.simplify(window.expression - (1 - 7 / (6*n)) / sp.sqrt(2*sp.pi*n)) == 0
+assert sp.simplify(window.error_bound.at(1) - 31 / (40*sp.sqrt(2*sp.pi))) == 0
+
+k = Poisson("K", n)
+counts = probability(
+    (k > n - sp.S.Half) & (k <= n + 1),
+    parameter=n, method="series", terms=2, return_result=True,
+)
+assert counts.certified
+assert counts.error_bound.at(20) > 0
+```
+
+The count-window route uses a bounded number of integer offsets around an integer Poisson mean and retains the exact lattice endpoints. A strict lower endpoint becomes its floor plus one, and a strict upper endpoint becomes its ceiling minus one. The error envelope sums explicit log-factorial bounds over the selected counts. Other count laws continue through the existing PMF routes.
 
 ## Moving Gaussian tail
 
@@ -106,7 +180,7 @@ for positive `a`.
 
 ```python
 Y = Normal("Y", 0, 1 / sp.sqrt(n))
-result = expectation(sp.exp(Y), Y, parameter=n, terms=3, method="laplace")
+result = expectation(sp.exp(Y), Y, parameter=n, terms=3, method="laplace", return_result=True)
 print(result.truncate())
 ```
 
@@ -164,8 +238,7 @@ exp(-n*(x**4/4 + mu*x**2/2))
 
 it uses `x=n**(-1/4)u` and the uniform transition parameter
 `tau = mu*sqrt(n)`, retaining the canonical quartic profile integral. The
-transition result is `FORMAL`; a uniform global remainder theorem for
-bounded `tau` is outside the certified theorem.
+local transition result is `FORMAL`. Supply `transition_bound` to use the global polynomial quartic theorem when its hypotheses hold. The [coefficient and transition guide](local-and-uniform-expansions.md#uniform-saddle-and-endpoint-expansions) describes the explicit bound and the two-control specialist model.
 
 ### Airy uniform saddle workflow
 
@@ -222,13 +295,7 @@ See [Asymptotic sums](asymptotic-sums.md).
 
 ## Current scope
 
-The implementation supports one SymPy random variable at a time. Continuous
-events are equality or one-sided inequality events that reduce to an interval
-or point. The certified global Laplace theorem requires a real
-polynomial phase and polynomial/constant local amplitude. Multidimensional
-Laplace integrals, general complex steepest descent/Stokes analysis, and a
-fully automatic Stirling normalizer for arbitrary PMFs remain outside the
-certified core.
+Structural probability and expectation expansion currently uses one scalar SymPy random variable. Scalar affine events can include intervals, singletons, and Boolean combinations. Exact joint reductions are available for supported models. Global Laplace certification requires proof of the phase geometry and control of the amplitude. The general complex steepest-descent problem and arbitrary PMF normalizations can remain formal or unresolved.
 
 ## Multivariate Laplace and normalized local measures
 

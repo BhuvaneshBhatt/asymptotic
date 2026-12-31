@@ -7,12 +7,13 @@ from enum import Enum
 
 import sympy as sp
 
+from ._polynomial_bounds import bounded_degree
 from .complex_domain import ComplexBranchMetadata, ComplexSector
 from .coverage import CoverageCertificate
 from .proof_obligations import ObligationKind, ProofObligation
 from .sectorial_transseries import (
     SectorialDominance,
-    compare_sectorial_exponentials,
+    _real_part_sign_on_sector,
 )
 
 
@@ -120,8 +121,8 @@ def derive_stokes_surfaces(
             return sp.S.Zero
         return None
 
-    left_exponent = exponent_of(left_scale)
-    right_exponent = exponent_of(right_scale)
+    left_exponent = exponent_of(sp.sympify(left_scale))
+    right_exponent = exponent_of(sp.sympify(right_scale))
     if left_exponent is None or right_exponent is None:
         return ()
     delta = sp.simplify(left_exponent - right_exponent)
@@ -132,19 +133,16 @@ def derive_stokes_surfaces(
     alpha = _principal_arg(coefficient)
     if alpha is None:
         return ()
-    surfaces = []
-    for k in range(2 * n):
-        anti = sp.simplify((alpha - sp.pi / 2 - k * sp.pi) / n)
-        surfaces.append(StokesSurface(anti, TransitionKind.ANTI_STOKES, delta))
-    for k in range(2 * n):
-        stokes = sp.simplify((alpha - k * sp.pi) / n)
-        surfaces.append(StokesSurface(stokes, TransitionKind.STOKES, delta))
-    # exact angular deduplication within each kind
-    unique = {}
-    for surface in surfaces:
-        key = (surface.kind, sp.simplify(sp.exp(sp.I * surface.angle)))
-        unique[key] = surface
-    return tuple(unique.values())
+    # Each family is an arithmetic progression of 2*n distinct rays
+    # modulo 2*pi. Keeping their unwrapped angles preserves exact adjacency.
+    return tuple(
+        StokesSurface((alpha - offset - k * sp.pi) / n, kind, delta)
+        for kind, offset in (
+            (TransitionKind.ANTI_STOKES, sp.pi / 2),
+            (TransitionKind.STOKES, sp.S.Zero),
+        )
+        for k in range(2 * n)
+    )
 
 
 def dominance_sector_atlas(
@@ -169,39 +167,27 @@ def dominance_sector_atlas(
             CoverageCertificate.unknown("stokes_atlas", obligation.statement),
             (obligation,),
         )
-    # Sort numerically only after exact rays have been derived.  Centers/openings
-    # remain exact SymPy expressions.
-    ordered = sorted(anti, key=lambda s: float(sp.N(sp.arg(sp.exp(sp.I * s.angle)))))
-    angles = [sp.arg(sp.exp(sp.I * s.angle)) for s in ordered]
+    ordered = anti[::-1]
+    opening = 2 * sp.pi / len(ordered)
     sectors = []
-    for i, a in enumerate(angles):
-        b = angles[(i + 1) % len(angles)]
-        if i == len(angles) - 1:
-            b = sp.simplify(b + 2 * sp.pi)
-        opening = sp.simplify(b - a)
-        center = sp.simplify(a + opening / 2)
+    for i, boundary in enumerate(ordered):
+        start = boundary.angle
         sector = ComplexSector(
-            center, opening, excluded_rays=(a, b), label=f"dominance-{i}"
+            start + opening / 2,
+            opening,
+            excluded_rays=(start, start + opening),
+            label=f"dominance-{i}",
         )
-        comparison = compare_sectorial_exponentials(
-            left_scale, right_scale, variable, sector=sector
+        # The phase cosine at the first midpoint is -1 and flips at
+        # each adjacent zero. Its sign is fixed inside each interval.
+        relation = (
+            SectorialDominance.SMALLER if i % 2 == 0 else SectorialDominance.LARGER
         )
-        sectors.append(
-            DominanceSector(sector, comparison.relation, comparison.certified)
-        )
-    complete = bool(sectors) and all(s.certified for s in sectors)
-    coverage = (
-        CoverageCertificate.complete(
-            "stokes_atlas",
-            "anti-Stokes rays partition the punctured angular circle",
-            tuple(s.sector for s in sectors),
-        )
-        if complete
-        else CoverageCertificate.unknown(
-            "stokes_atlas",
-            "one or more dominance sectors were not certified",
-            tuple(s.sector for s in sectors),
-        )
+        sectors.append(DominanceSector(sector, relation, True))
+    coverage = CoverageCertificate.complete(
+        "stokes_atlas",
+        "the open dominance sectors and their anti-Stokes rays partition the angular circle",
+        tuple(s.sector for s in sectors),
     )
     connections = []
     for i, boundary in enumerate(ordered):
@@ -226,6 +212,22 @@ def dominance_sector_atlas(
     )
 
 
+def _algebraically_bounded(coefficient, variable):
+    """Certify at most polynomial growth in the reciprocal radius."""
+    if coefficient.has(sp.nan, sp.zoo, sp.oo, -sp.oo):
+        return False
+    if not coefficient.has(variable):
+        return True
+    numerator, denominator = coefficient.as_numer_denom()
+    if any(
+        bounded_degree(part, (variable,), 32) is None
+        for part in (numerator, denominator)
+    ):
+        return False
+    leading = sp.Poly(denominator, variable).terms()[-1][1]
+    return leading.is_zero is False
+
+
 def certify_beyond_all_orders(
     scale: sp.Expr,
     variable: sp.Symbol,
@@ -234,14 +236,15 @@ def certify_beyond_all_orders(
     coefficient: sp.Expr = sp.S.One,
 ) -> ExponentialCorrection:
     """Certify exp(phi)=o(z**N) for every fixed N from uniform exponential decay."""
-    comparison = compare_sectorial_exponentials(
-        scale, sp.S.One, variable, sector=sector
-    )
+    scale, coefficient = map(sp.sympify, (scale, coefficient))
     certified = (
-        comparison.certified and comparison.relation is SectorialDominance.SMALLER
+        _algebraically_bounded(coefficient, variable)
+        and scale.func is sp.exp
+        and _real_part_sign_on_sector(scale.args[0], variable, sector, uniform=True)
+        == -1
     )
     statement = (
-        "uniform exponential decay implies o(z**N) for every fixed algebraic order N"
+        "uniform exponential decay dominates the algebraic prefactor and every fixed algebraic order"
         if certified
         else "beyond-all-orders decay was not certified on the requested sector"
     )

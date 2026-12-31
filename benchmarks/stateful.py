@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import gc
 import json
-import resource
 import statistics
 import sys
 import time
@@ -68,7 +67,9 @@ def run_stateful_benchmark(
             for workload in MIXED_WORKLOADS:
                 workload()
         seconds = time.perf_counter() - start
-        if measure_memory:
+        if measure_memory and sys.platform != "win32":
+            import resource
+
             max_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
             # Linux reports KiB; macOS reports bytes.
             peak = int(max_rss if sys.platform == "darwin" else max_rss * 1024)

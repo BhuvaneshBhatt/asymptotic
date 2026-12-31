@@ -24,8 +24,14 @@ def _nonnegative(expression):
     if expression.is_Mul:
         return all(_nonnegative(a) for a in expression.args)
     if expression.is_Pow:
-        if expression.exp.is_even is True and expression.base.is_real is True:
-            return True
+        if expression.exp.is_even is True:
+            base = expression.base
+            if base.is_real is True or (
+                base.func is sp.log and base.args[0].is_nonnegative is True
+            ):
+                # A nonnegative real logarithm argument is strictly
+                # positive on the defined germ, where its log is real.
+                return True
         return expression.exp.is_real is True and _nonnegative(expression.base)
     return False
 
@@ -129,6 +135,12 @@ def _positive_order(expression, variables):
     polynomial = _polynomial(expression, variables)
     if polynomial is None or polynomial.is_zero:
         return None
+    if polynomial.total_degree() == 2 and all(
+        sum(powers) == 2 for powers, _ in polynomial.terms()
+    ):
+        quadratic = sp.hessian(polynomial.as_expr(), variables)
+        if quadratic.is_positive_definite is True:
+            return sp.Integer(2)
     if any(c <= 0 or any(k % 2 for k in powers) for powers, c in polynomial.terms()):
         return None
     if polynomial.TC() > 0:
@@ -210,7 +222,18 @@ def _upper_order(expression, variables):
         nonflat = [a for a in estimates if not a[2]]
         if not nonflat:
             return sp.S.Zero, 0, True
-        return min(a[0] for a in nonflat), max(a[1] for a in nonflat), False
+        degree = min(a[0] for a in nonflat)
+        if (
+            degree == 0
+            and expression.xreplace(dict.fromkeys(variables, sp.S.Zero)) == 0
+            and bounded_expansion_width(expression, 48) <= 48
+        ):
+            polynomial = _polynomial(expression, variables)
+            if polynomial is not None:
+                if polynomial.is_zero:
+                    return sp.S.Zero, 0, True
+                return sp.Integer(min(sum(k) for k, _ in polynomial.terms())), 0, False
+        return degree, max(a[1] for a in nonflat), False
     if expression.func in (sp.Abs, sp.sign):
         if expression.func is sp.sign:
             return sp.S.Zero, 0, False
@@ -235,6 +258,25 @@ def _upper_order(expression, variables):
                     return sp.S.Zero, expression.exp, False
             if expression.base.is_Add and expression.exp.is_Integer is True:
                 parts = list(expression.base.args)
+                if all(_nonnegative(part) for part in parts):
+                    for part in parts:
+                        coefficient, power = part.as_coeff_Mul()
+                        if coefficient.is_positive is not True or not (
+                            power.is_Pow
+                            and power.exp.is_even is True
+                            and power.exp.is_positive is True
+                            and power.base.func is sp.log
+                        ):
+                            continue
+                        argument = power.base.args[0]
+                        estimate = _upper_order(argument, variables)
+                        if (
+                            argument.is_nonnegative is True
+                            and estimate is not None
+                            and estimate[0] > 0
+                        ):
+                            # 0<g<=C*r**d implies |log(g)|>=c*|log(r)|.
+                            return sp.S.Zero, power.exp * expression.exp, False
                 for term in parts:
                     coefficient, head = term.as_coeff_Mul()
                     if (
@@ -284,7 +326,15 @@ def _upper_order(expression, variables):
     if expression.func in (sp.sin, sp.cos, sp.atan, sp.tanh, sp.erf):
         from .multivariate_pole_bounds import _locally_real
 
-        if _locally_real(expression.args[0], variables, (0,) * len(variables)):
+        argument = expression.args[0]
+        if (
+            argument.is_real is True
+            or _locally_real(argument, variables, (0,) * len(variables))
+            or (
+                argument.is_rational_function(*variables)
+                and all(part.is_real is True for part in argument.as_numer_denom())
+            )
+        ):
             return sp.S.Zero, 0, False
     if (
         expression.func in (sp.asin, sp.acos)
@@ -417,6 +467,8 @@ def radial_limit_certificate(expr, variables, target, domain, assumptions):
         ),
         simultaneous=True,
     )
+    if bounded_expansion_width(exact, 48) <= 48:
+        exact = sp.factor_terms(exact)
     value = sp.S.Zero
     remainder = exact
     if exact.is_Add:
@@ -433,21 +485,53 @@ def radial_limit_certificate(expr, variables, target, domain, assumptions):
     if exact.is_Add:
         estimates = [_upper_order(term, variables) for term in continuous + singular]
         if any(estimate is None for estimate in estimates):
-            return None
-        nonflat = [estimate for estimate in estimates if not estimate[2]]
-        estimate = (
-            (min(e[0] for e in nonflat), max(e[1] for e in nonflat), False)
-            if nonflat
-            else (sp.S.Zero, 0, True)
-        )
+            estimate = _upper_order(sp.factor_terms(remainder), variables)
+        else:
+            nonflat = [estimate for estimate in estimates if not estimate[2]]
+            estimate = (
+                (min(e[0] for e in nonflat), max(e[1] for e in nonflat), False)
+                if nonflat
+                else (sp.S.Zero, 0, True)
+            )
     else:
         estimate = _upper_order(remainder, variables)
+    continuous_factor = False
     if estimate is None or (
         not estimate[2]
         and estimate[0].is_positive is not True
         and not (estimate[0] == 0 and estimate[1] < 0)
     ):
-        return None
+        from ._continuous_germs import continuous_germ
+
+        factored = sp.factor_terms(remainder)
+        if factored.is_Mul:
+            origin = (sp.S.Zero,) * len(variables)
+            vanishing = []
+            for factor in factored.args:
+                germ = continuous_germ(factor, variables, origin, sp.true, sp.true)
+                if germ is not None and germ[1] == 0:
+                    vanishing.append(factor)
+            # A vanishing factor can be needed to control an unbounded part
+            # of the cofactor. Try single factors before removing the group.
+            groups = [(factor,) for factor in vanishing]
+            if len(vanishing) > 1:
+                groups.append(tuple(vanishing))
+            for group in groups:
+                cofactor = _upper_order(
+                    sp.Mul(
+                        *(factor for factor in factored.args if factor not in group)
+                    ),
+                    variables,
+                )
+                if cofactor is not None and (
+                    cofactor[2]
+                    or cofactor[0] > 0
+                    or (cofactor[0] == 0 and cofactor[1] <= 0)
+                ):
+                    continuous_factor = True
+                    break
+        if not continuous_factor:
+            return None
     guards = [p.base for p in exact.atoms(sp.Pow) if p.exp.is_negative is True]
     guards.extend(a.args[0] for a in exact.atoms(sp.log))
     t = sp.Dummy("radial_parameter", positive=True)
@@ -486,7 +570,9 @@ def radial_limit_certificate(expr, variables, target, domain, assumptions):
         for v, p, c in zip(variables, center, chosen, strict=True)
     )
     statement = (
-        "A positive radial rate gives decay faster than every norm power."
+        "A continuous factor vanishes at the center and its remaining cofactor is bounded."
+        if continuous_factor
+        else "A positive radial rate gives decay faster than every norm power."
         if estimate[2]
         else f"The absolute difference from the returned limit is O(r**({estimate[0]})*(1+abs(log(r)))**({estimate[1]})); positive power excess or a negative pure logarithmic exponent makes this bound vanish."
     )
@@ -590,6 +676,14 @@ def radial_pole_certificate(expr, variables, target, domain, assumptions):
         )
     ):
         return None
+    original_expr = expr
+    expr = expr.xreplace(
+        {
+            atom: sp.S.One
+            for atom in expr.atoms(sp.sign)
+            if _positive_order(atom.args[0], variables) is not None
+        }
+    )
 
     def expansion_width(expression):
         if expression.is_Add:
@@ -614,16 +708,42 @@ def radial_pole_certificate(expr, variables, target, domain, assumptions):
         lower = _positive_order(denominator, variables)
         upper = _upper_order(denominator, variables)
         center = _regular_composition(numerator, variables, target)
+        logarithmic = False
+        if center is None and numerator.func is sp.log:
+            argument = numerator.args[0]
+            arg_order = _upper_order(argument, variables)
+            logarithmic = (
+                argument.is_nonnegative is True
+                and arg_order is not None
+                and (arg_order[2] or arg_order[0].is_positive is True)
+            )
+        if center is None and numerator.func in (sp.sin, sp.cos, sp.exp):
+            shift, moving = numerator.args[0].as_independent(*variables, as_Add=True)
+            influence = _upper_order(moving, variables)
+            if (
+                influence is not None
+                and influence[0].is_positive is True
+                and shift.is_real is True
+            ):
+                center = numerator.func(shift)
         if (
             lower is None
             or upper is None
             or upper[1]
             or upper[2]
             or upper[0].is_positive is not True
-            or center is None
-            or center.is_real is not True
-            or center.is_finite is not True
-            or (center.is_positive is not True and center.is_negative is not True)
+            or (
+                not logarithmic
+                and (
+                    center is None
+                    or center.is_real is not True
+                    or center.is_finite is not True
+                    or (
+                        center.is_positive is not True
+                        and center.is_negative is not True
+                    )
+                )
+            )
         ):
             continue
         remainders = [
@@ -634,8 +754,10 @@ def radial_pole_certificate(expr, variables, target, domain, assumptions):
             for a in remainders
         ):
             continue
-        guards = [p.base for p in expr.atoms(sp.Pow) if p.exp.is_negative is True]
-        guards.extend(a.args[0] for a in expr.atoms(sp.log))
+        guards = [
+            p.base for p in original_expr.atoms(sp.Pow) if p.exp.is_negative is True
+        ]
+        guards.extend(a.args[0] for a in original_expr.atoms(sp.log))
         t = sp.Dummy("radial_pole_parameter", positive=True)
         for ray in ((1,) * len(variables), tuple(range(1, len(variables) + 1))):
             along = dict(zip(variables, (c * t for c in ray), strict=True))
@@ -647,7 +769,13 @@ def radial_pole_certificate(expr, variables, target, domain, assumptions):
             sequence = tuple(
                 (v, sp.Integer(c) / j) for v, c in zip(variables, ray, strict=True)
             )
-            value = sp.oo if center.is_positive is True else -sp.oo
+            value = (
+                -sp.oo
+                if logarithmic
+                else sp.oo
+                if center.is_positive is True
+                else -sp.oo
+            )
             evidence = LimitEvidence(
                 "dominant_radial_pole",
                 f"The locally positive denominator is O(r**({upper[0]})) and the numerator has a nonzero signed real center. Every other term has a strictly smaller radial growth order, including its logarithmic powers. The attained ray avoids original denominator and logarithm zeros.",

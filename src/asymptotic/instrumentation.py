@@ -14,6 +14,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 
+from .evaluation import checkpoint
+
 
 @dataclass
 class SymbolicMetrics:
@@ -87,6 +89,7 @@ _ACTIVE_METRICS: ContextVar[SymbolicMetrics | None] = ContextVar(
 def record_symbolic_event(name: str, amount: int = 1) -> None:
     """Increment one active symbolic metric without enabling global state."""
 
+    checkpoint(name, amount)
     metrics = _ACTIVE_METRICS.get()
     if metrics is None:
         return

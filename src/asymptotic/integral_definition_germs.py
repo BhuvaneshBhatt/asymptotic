@@ -2,7 +2,9 @@
 
 import sympy as sp
 
+from ._polynomial_bounds import bounded_degree, bounded_expansion_width
 from .elementary_limit_germs import answer, rational_value
+from .local_tail_germs import rational_order
 from .special_function_limit_germs import linear_in
 from .special_functions import FresnelF, FresnelG
 
@@ -21,6 +23,265 @@ def _positive_real_rational_tail(argument, x):
             for coefficient in polynomial.all_coeffs()
         )
         and rational_value(argument, x, sp.oo) is sp.oo
+    )
+
+
+def laplace_endpoint_certificate(expr, x, point, domain, assumptions):
+    """Evaluate rationally scaled endpoint moments with a global error bound.
+
+    Accept one integral on the positive half-line with a positive divergent
+    rational rate and a rational weight independent of the rate variable.
+    Nonnegative denominator coefficients with a positive constant term give
+    a global lower bound for the weight denominator.
+    """
+    if (
+        point is not sp.oo
+        or domain is not sp.S.true
+        or assumptions is not sp.S.true
+        or not expr.has(sp.Integral)
+        or expr.has(sp.Float)
+        or sp.count_ops(expr) > 65
+        or bounded_expansion_width(expr, 80) > 80
+    ):
+        return None
+    integrals = expr.atoms(sp.Integral)
+    if len(integrals) != 1:
+        return None
+    integral = next(iter(integrals))
+    if len(integral.limits) != 1 or integral.limits[0][1:] != (0, sp.oo):
+        return None
+    u = integral.variables[0]
+    factors = sp.Mul.make_args(integral.function)
+    exponentials = [factor for factor in factors if factor.func is sp.exp]
+    if len(exponentials) != 1:
+        return None
+    kernel = exponentials[0]
+    rate = -kernel.args[0] / u
+    if rate.has(u) or not rate.has(x):
+        return None
+    weight = sp.Mul(*(factor for factor in factors if factor != kernel))
+    if weight.has(x):
+        return None
+    numerator, denominator = weight.as_numer_denom()
+    rational = all(
+        bounded_degree(part, (u,), 12) is not None for part in (numerator, denominator)
+    )
+    if rational:
+        p, q = (sp.Poly(part, u) for part in (numerator, denominator))
+        if q.nth(0).is_negative is True:
+            p, q = -p, -q
+        q0 = q.nth(0)
+        if (
+            q0.is_positive is not True
+            or any(
+                c.is_nonnegative is not True or c.is_finite is not True
+                for c in q.all_coeffs()
+            )
+            or any(
+                c.is_real is not True or c.is_finite is not True for c in p.all_coeffs()
+            )
+        ):
+            return None
+    else:
+        # A real trigonometric polynomial in affine phases has globally
+        # bounded derivatives of every fixed order.
+        waves = weight.atoms(sp.sin, sp.cos)
+        if not waves or len(waves) > 4:
+            return None
+        markers = {atom: sp.Dummy("moment_wave") for atom in waves}
+        body = weight.xreplace(markers)
+        if body.has(u) or bounded_degree(body, tuple(markers.values()), 4) is None:
+            return None
+        if any(
+            bounded_degree(atom.args[0], (u,), 1) is None
+            or any(
+                c.is_real is not True or c.is_finite is not True
+                for c in sp.Poly(atom.args[0], u).coeffs()
+            )
+            for atom in waves
+        ) or any(
+            c.is_finite is not True for c in sp.Poly(body, *markers.values()).coeffs()
+        ):
+            return None
+    parts = linear_in(expr, integral)
+    if parts is None:
+        return None
+    multiplier, offset = parts
+    t = sp.Dummy("reciprocal_laplace_rate", positive=True)
+    inverse_rate, scale, offset = (
+        form.subs(x, 1 / t) for form in (1 / rate, multiplier, offset)
+    )
+    if any(
+        bounded_degree(part, (t,), 12) is None
+        for form in (inverse_rate, scale, offset)
+        for part in form.as_numer_denom()
+    ):
+        return None
+    decay, scale_order = rational_order(inverse_rate, t), rational_order(scale, t)
+    if (
+        decay is None
+        or decay[0] <= 0
+        or decay[1].is_positive is not True
+        or scale_order is None
+    ):
+        return None
+    order = max(0, (-scale_order[0]) // decay[0] - 1)
+    if order > 6:
+        return None
+    coefficients = []
+    for k in range(order + 1):
+        if rational:
+            correction = sum(q.nth(j) * coefficients[k - j] for j in range(1, k + 1))
+            coefficients.append((p.nth(k) - correction) / q0)
+        else:
+            coefficients.append(sp.diff(weight, u, k).subs(u, 0) / sp.factorial(k))
+    moments = sum(
+        coefficient * sp.factorial(k) * inverse_rate ** (k + 1)
+        for k, coefficient in enumerate(coefficients)
+    )
+    value = rational_value(scale * moments + offset, t, 0)
+    if value is None:
+        return None
+    # The rational remainder is controlled by a polynomial via q>=q(0).
+    # The wave remainder uses the global bound on the next derivative.
+    return answer(
+        value,
+        "laplace_endpoint_moments",
+        f"The degree-{order} Taylor polynomial is integrated by factorial moments. "
+        f"A global Taylor bound controls the residual by u**{order + 1} times "
+        f"a polynomial in u. Its integrated error is O(rate**(-{order + 2})), "
+        "which vanishes after multiplication by the recorded scale.",
+    )
+
+
+def reduce_finite_elementary_integrals(expr, x):
+    """Apply exact antiderivatives on finite intervals of analytic integrands."""
+    if not expr.has(sp.Integral) or sp.count_ops(expr) > 60:
+        return expr
+    replacements = {}
+    coordinate = sp.Dummy("finite_integral_coordinate", real=True)
+    for integral in expr.atoms(sp.Integral):
+        if not integral.has(x) or len(integral.limits) != 1:
+            continue
+        limits = integral.limits[0]
+        if len(limits) != 3:
+            continue
+        u, lower, upper = limits
+        if u == x or any(
+            end.has(u)
+            or end.subs(x, coordinate).is_finite is not True
+            or end.subs(x, coordinate).is_real is not True
+            for end in (lower, upper)
+        ):
+            continue
+        integrand = integral.function
+        if bounded_degree(integrand, (u,), 8) is not None:
+            terms = sp.Poly(integrand, u).terms()
+            if any(c.subs(x, coordinate).is_finite is not True for _, c in terms):
+                continue
+            primitive = sum(c * u ** (d + 1) / (d + 1) for (d,), c in terms)
+        else:
+            coefficient, kernel = integrand.as_independent(u, as_Add=False)
+            head = kernel.func
+            if (
+                head not in (sp.sin, sp.cos, sp.exp)
+                or bounded_degree(kernel.args[0], (u,), 1) is None
+            ):
+                continue
+            phase = kernel.args[0]
+            slope = sp.diff(phase, u)
+            if (
+                slope.has(x)
+                or slope.is_zero is not False
+                or slope.is_finite is not True
+                or coefficient.subs(x, coordinate).is_finite is not True
+                or phase.subs({x: coordinate, u: coordinate}).is_finite is not True
+            ):
+                continue
+            base = {sp.sin: -sp.cos(phase), sp.cos: sp.sin(phase), sp.exp: kernel}
+            primitive = coefficient * base[head] / slope
+        replacements[integral] = primitive.subs(u, upper) - primitive.subs(u, lower)
+    return expr.xreplace(replacements)
+
+
+def rescaled_integral_certificate(expr, x, point, domain, assumptions):
+    """Use an exact moving-endpoint substitution or a growing Gaussian chart."""
+    if (
+        not expr.has(sp.Integral)
+        or expr.has(sp.Float)
+        or assumptions is not sp.true
+        or sp.count_ops(expr) > 60
+    ):
+        return None
+    atoms = expr.atoms(sp.Integral)
+    if len(atoms) != 1:
+        return None
+    integral = next(iter(atoms))
+    if len(integral.limits) != 1 or len(integral.limits[0]) != 3:
+        return None
+    u, lower, upper = integral.limits[0]
+    parts = linear_in(expr, integral)
+    if lower != 0 or parts is None or parts[1] != 0:
+        return None
+    scale = parts[0]
+    t = sp.Dummy("rescaled_integrand", real=True)
+    if (
+        upper.has(x)
+        and not upper.free_symbols - {x}
+        and all(
+            bounded_degree(part, (x,), 10) is not None
+            and all(
+                c.is_real is True and c.is_finite is True
+                for c in sp.Poly(part, x).all_coeffs()
+            )
+            for part in upper.as_numer_denom()
+        )
+    ):
+        # Retain the Jacobian and the external weight together. A homogeneous
+        # factor in the integrand can cancel more than one power of the endpoint.
+        pulled = scale * upper * integral.function.subs(u, t * upper)
+        if bounded_expansion_width(pulled, 128) > 128:
+            return None
+        model = sp.cancel(pulled)
+        if model.has(x) or model.has(sp.nan, sp.zoo):
+            return None
+        from ._symbolic_policy import bounded_definite_integral
+
+        value = bounded_definite_integral(model, t, 0, 1)
+        if value is not None:
+            return answer(
+                value,
+                "exact_moving_integral_chart",
+                "The substitution u=upper*t exactly cancels the external scale "
+                "and maps the integral to the fixed unit interval.",
+            )
+    if (
+        point is not sp.oo
+        or domain is not sp.true
+        or upper.has(x)
+        or upper.is_positive is not True
+        or upper.is_finite is not True
+        or integral.function.func is not sp.exp
+    ):
+        return None
+    c, power = scale.as_coeff_exponent(x)
+    if c.has(x) or c.is_positive is not True or power.is_positive is not True:
+        return None
+    phase = sp.cancel(-integral.function.args[0].subs(u, t / scale))
+    coefficient, degree = phase.as_coeff_exponent(t)
+    if (
+        phase.has(x)
+        or coefficient.has(t)
+        or coefficient.is_positive is not True
+        or degree.is_Integer is not True
+        or degree <= 0
+    ):
+        return None
+    return answer(
+        sp.gamma(1 / degree) / (degree * coefficient ** (1 / degree)),
+        "growing_integral_dilation",
+        "The positive dilation sends the upper endpoint to infinity and exactly "
+        "cancels the scale. Monotone convergence gives the full Gamma integral.",
     )
 
 
@@ -50,6 +311,7 @@ def gaussian_log_moment_certificate(expr, x, point, domain, assumptions):
     error = next(iter(errors))
     argument = error if error.func is sp.erfinv else error.args[0]
     inverse = argument.func is sp.erfinv
+    exterior = False
     if inverse:
         from .local_tail_germs import budget
 
@@ -58,21 +320,10 @@ def gaussian_log_moment_certificate(expr, x, point, domain, assumptions):
         delta = 1 - argument.args[0]
         if rational_value(delta, x, 0) != 0:
             return None
-        leading = delta.as_leading_term(x)
-        factor, order = leading.as_coeff_exponent(x)
-        if factor.is_negative is True and order.is_positive is True:
-            from .limit_models import LimitEvidence, LimitStatus
-
-            return (
-                LimitStatus.UNKNOWN,
-                None,
-                LimitEvidence(
-                    "inverse_error_complex_branch_required",
-                    "The inverse-error argument approaches 1 from outside its real interval. The exact Gaussian-moment identity is available, but the complex inverse branch and its tail sector require a separate certificate. The real inverse theorem cannot be used on this chart.",
-                ),
-            )
-        if factor.is_positive is not True or order.is_positive is not True:
+        leading = rational_order(delta, x)
+        if leading is None or leading[0] <= 0:
             return None
+        exterior = leading[1].is_negative is True
     elif point is not sp.oo or not _positive_real_rational_tail(argument, x):
         return None
     if sp.cancel(atom.args[2] + argument**2) != 0:
@@ -93,12 +344,26 @@ def gaussian_log_moment_certificate(expr, x, point, domain, assumptions):
     ):
         return None
     value = baseline - amplitude * (sp.log(2) + sp.EulerGamma / 2)
+    continuation = (
+        " For the exterior branch, write L=-log|delta| and theta=arg(delta). "
+        "The uniform erfc expansion in the right sector gives a unique local "
+        "inverse with u**2=L-log(L)/2-log(pi)/2-i*theta+O(log(L)/L), "
+        "uniformly for |theta|<=pi. Indeed the logarithmic equation differs "
+        "from its linear part by O(log(L)/L) on a fixed disk about that center, "
+        "so Rouche's theorem continues the positive root at theta=0 to either lip. "
+        "The Gaussian contour from Re(u) to u has a vanishing integral."
+        if exterior
+        else " The real argument or positive inverse branch tends to positive infinity."
+    )
     return answer(
         value,
         "inverse_gaussian_log_moment"
         if inverse
         else "gaussian_log_moment_cancellation",
-        "Termwise integration of the entire erf series gives 2*y*2F2(1/2,1/2;3/2,3/2;-y^2)/sqrt(pi)=integral_0^y erf(t)/t dt. Integration by parts changes the cancellation into 2/sqrt(pi)*integral_0^y exp(-t^2)*log(t) dt. The integrand is absolutely integrable at zero and infinity. Its full moment is digamma(1/2)/2=-log(2)-EulerGamma/2. The rational argument tends to positive infinity, or erfinv(1-delta) does so with positive rational delta tending to zero; erf(erfinv(u))=u on this real interval. Finite rational coefficient limits preserve this value.",
+        "Termwise integration and integration by parts identify the combination "
+        "with the Gaussian integral of log(t) on the principal branch. The "
+        "integral along the positive real line is digamma(1/2)/2. Finite "
+        "rational coefficient limits preserve this moment." + continuation,
     )
 
 

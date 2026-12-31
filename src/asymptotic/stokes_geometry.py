@@ -23,29 +23,51 @@ class StokesGeometryCertificate:
     hypotheses_verified: bool
 
 
+def _singulant_chart(chi, parameter):
+    """Unwrap a real exponential phase once its limit is inside the cut."""
+    factors = sp.Mul.make_args(chi)
+    for factor in factors:
+        if factor.func is not sp.exp:
+            continue
+        angle = -sp.I * factor.args[0]
+        if angle.is_real is not True:
+            continue
+        magnitude = sp.Mul(*(piece for piece in factors if piece != factor))
+        if magnitude.is_positive is not True:
+            continue
+        limit = bounded_limit(angle, parameter, sp.oo)
+        if limit is not None and (sp.pi - sp.Abs(limit)).is_positive is True:
+            return angle, magnitude, limit
+    angle = sp.arg(chi)
+    return angle, sp.Abs(chi), bounded_limit(angle, parameter, sp.oo)
+
+
 def analyze_stokes_geometry(
     scale: ExponentialScale,
     large_parameter: sp.Symbol,
 ) -> StokesGeometryCertificate:
-    """Prove Stokes or anti-Stokes boundary scaling from a singulant."""
+    """Prove boundary scaling as the magnitude of the singulant grows."""
     chi = sp.sympify(scale.singulant)
     n = sp.sympify(large_parameter)
-    phase = sp.arg(chi)
     try:
-        phase_limit = bounded_limit(phase, n, sp.oo)
+        phase, magnitude, phase_limit = _singulant_chart(chi, n)
     except (TypeError, ValueError, NotImplementedError, RecursionError, sp.PoleError):
-        phase_limit = None
+        phase, magnitude, phase_limit = sp.arg(chi), sp.Abs(chi), None
     stokes = phase_limit == 0
     anti = phase_limit in (sp.pi / 2, -sp.pi / 2)
     boundary = None
     verified = False
     if stokes:
-        boundary = sp.sqrt(sp.Abs(chi)) * phase
+        boundary = sp.sqrt(magnitude) * phase
     elif anti:
-        boundary = sp.sqrt(sp.Abs(chi)) * (phase - phase_limit)
+        boundary = sp.sqrt(magnitude) * (phase - phase_limit)
     if boundary is not None:
         try:
-            boundary_limit = bounded_limit(boundary, n, sp.oo)
+            boundary_limit = (
+                bounded_limit(boundary, n, sp.oo)
+                if bounded_limit(magnitude, n, sp.oo) is sp.oo
+                else None
+            )
         except (
             TypeError,
             ValueError,

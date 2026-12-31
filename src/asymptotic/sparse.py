@@ -679,6 +679,11 @@ class LazySparseSeries:
             return self._exp_expr(expr, n, depth + 1, state)
         if expr.func is sp.log:
             return self._log_expr(expr, n, depth + 1, state)
+        if expr.func is sp.polylog and expr.args[0].is_Integer and expr.args[0] > 0:
+            order, argument = expr.args
+            center, tail, _ = self._source_center_tail(argument, depth + 1, expr)
+            if center == 0:
+                return self._polylog_at_zero(expr, order, tail, n, state)
         if expr.func in _ANALYTIC_UNARY_FUNCS and len(expr.args) == 1:
             return self._generic_analytic_expr(expr, n, depth + 1, state)
         self._record_obligation(UnsupportedNodeObligation(expr))
@@ -824,6 +829,22 @@ class LazySparseSeries:
         state.exhausted = stored.frontier.exhausted and (
             stored.constant_term is None or len(result) >= 1
         )
+        return result
+
+    def _polylog_at_zero(self, expr, order, tail, n, state):
+        """Compose the convergent Taylor series of Li_order about zero."""
+        key = "analytic:polylog-zero"
+        stored = state.payload.get(key)
+        if not isinstance(stored, _AnalyticState):
+
+            def taylor(k: int) -> sp.Expr:
+                return sp.Integer(k) ** (-order) if k else sp.S.Zero
+
+            frontier = _DynamicAnalyticFrontier(self, tail, taylor, expr)
+            stored = _AnalyticState((sp.srepr(order), id(tail)), None, frontier)
+            state.payload[key] = stored
+        result = stored.terms_up_to(n)
+        state.exhausted = stored.frontier.exhausted
         return result
 
     def _exp_expr(self, expr: sp.Expr, n: int, depth: int, state: SparseNodeState):
