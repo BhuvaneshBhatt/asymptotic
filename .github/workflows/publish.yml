@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -11,6 +12,7 @@ permissions:
 jobs:
   validation:
     uses: ./.github/workflows/tests.yml
+    if: github.event_name == 'push'
 
   build:
     runs-on: ubuntu-latest
@@ -49,6 +51,7 @@ jobs:
           name: pypi-distributions
           path: dist/
           if-no-files-found: error
+    if: github.event_name == 'push'
 
   wheel-validation:
     needs: build
@@ -86,5 +89,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: pypi-distributions
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-built:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pypi-distributions
+          run-id: "53037317533"
+          github-token: ${{ github.token }}
           path: dist
       - uses: pypa/gh-action-pypi-publish@release/v1
